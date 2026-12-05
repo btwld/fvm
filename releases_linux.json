@@ -3,9 +3,19 @@
   "current_release": {
     "beta": "45805c891c14ffae3c43197b92a43e589014a460",
     "dev": "13a2fb10b838971ce211230f8ffdd094c14af02c",
-    "stable": "ae9b586f34a8443573f82ef57c3bf914a908cbf7"
+    "stable": "7ba05ddf9b7af365a5d690bd7c42718d74a17a75"
   },
   "releases": [
+    {
+      "hash": "7ba05ddf9b7af365a5d690bd7c42718d74a17a75",
+      "channel": "stable",
+      "version": "3.50.2",
+      "dart_sdk_version": "3.14.2",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-05T00:07:12.852735Z",
+      "archive": "stable/linux/flutter_linux_3.50.2-stable.tar.xz",
+      "sha256": "7a625ddf6a3370342e36e9a8b81092150f02455457ba81a17286e1ad0fd71462"
+    },
     {
       "hash": "45805c891c14ffae3c43197b92a43e589014a460",
       "channel": "beta",

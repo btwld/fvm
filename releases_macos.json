@@ -3,9 +3,29 @@
   "current_release": {
     "beta": "45805c891c14ffae3c43197b92a43e589014a460",
     "dev": "13a2fb10b838971ce211230f8ffdd094c14af02c",
-    "stable": "ae9b586f34a8443573f82ef57c3bf914a908cbf7"
+    "stable": "7ba05ddf9b7af365a5d690bd7c42718d74a17a75"
   },
   "releases": [
+    {
+      "hash": "7ba05ddf9b7af365a5d690bd7c42718d74a17a75",
+      "channel": "stable",
+      "version": "3.50.2",
+      "dart_sdk_version": "3.14.2",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-04T23:51:21.337989Z",
+      "archive": "stable/macos/flutter_macos_3.50.2-stable.zip",
+      "sha256": "8f88d13c530affd56b358f0ca81468e44c58c9ce74bfc5c1e691766a994227cb"
+    },
+    {
+      "hash": "7ba05ddf9b7af365a5d690bd7c42718d74a17a75",
+      "channel": "stable",
+      "version": "3.50.2",
+      "dart_sdk_version": "3.14.2",
+      "dart_sdk_arch": "arm64",
+      "release_date": "2026-12-04T23:43:52.476135Z",
+      "archive": "stable/macos/flutter_macos_arm64_3.50.2-stable.zip",
+      "sha256": "b68ccf5b6632f71ab0c8c7071e9e5017880933a311c164a51c7d03719f7d9578"
+    },
     {
       "hash": "45805c891c14ffae3c43197b92a43e589014a460",
       "channel": "beta",

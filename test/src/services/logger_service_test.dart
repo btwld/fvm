@@ -282,20 +282,14 @@ void main() {
     });
   });
 
-  group('Interactive methods testing note', () {
-    test('cacheVersionSelector interactive behavior', () {
-      // The interactive prompts are covered in the 'Logger prompts' group,
-      // which passes a FakePromptTerminal and a fake exit to Logger. Without
-      // them, select() with skipInput true and no defaultSelection would call
-      // the real exit() and end the test process.
+  group('cacheVersionSelector', () {
+    test('rejects an empty list of cached versions', () {
       expect(
         () => logger.cacheVersionSelector([]),
         throwsA(isA<AppException>()),
       );
     });
-  });
 
-  group('cacheVersionSelector', () {
     test('includes fork aliases in options', () {
       final context = TestFactory.context();
       final logger = _SelectCaptureLogger(context);

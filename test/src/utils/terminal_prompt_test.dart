@@ -1,3 +1,4 @@
+import 'package:dart_console/dart_console.dart';
 import 'package:fvm/src/utils/terminal_prompt.dart';
 import 'package:test/test.dart';
 
@@ -58,6 +59,14 @@ void main() {
       expect(terminal.plainOutput, contains('✘ Remove? · cancelled\n'));
     });
 
+    test('Ctrl+D cancels even when the default is yes', () {
+      final terminal =
+          FakePromptTerminal([Key.control(ControlCharacter.ctrlD)]);
+
+      expect(confirm(terminal, defaultValue: true), isNull);
+      expect(terminal.output, endsWith(_showCursor));
+    });
+
     test('other keys are ignored until an answer arrives', () {
       final terminal = FakePromptTerminal([
         Keys.char('x'),
@@ -85,6 +94,24 @@ void main() {
 
       expect(terminal.plainOutput, endsWith('✔ Remove? · no\n'));
       expect(terminal.output, endsWith(_showCursor));
+    });
+
+    test('erases both rows of a two-line confirmation before answering', () {
+      final terminal = FakePromptTerminal([Keys.enter], columns: 160);
+
+      final result = promptConfirm(
+        terminal,
+        'Destroy cache?\nThis cannot be undone.',
+        defaultValue: false,
+      );
+
+      expect(result, isFalse);
+      expect(terminal.plainOutput, contains('? Destroy cache?\nThis cannot'));
+      expect(terminal.output, contains('\r\x1b[1A\x1b[J'));
+      expect(
+        terminal.plainOutput,
+        endsWith('✔ Destroy cache? This cannot be undone. · no\n'),
+      );
     });
 
     test('hides the cursor while asking and shows it again', () {
@@ -168,6 +195,16 @@ void main() {
       );
     });
 
+    test('Ctrl+D cancels after moving away from the initial choice', () {
+      final terminal = FakePromptTerminal([
+        Keys.down,
+        Key.control(ControlCharacter.ctrlD),
+      ]);
+
+      expect(select(terminal, initialIndex: 1), isNull);
+      expect(terminal.output, endsWith(_showCursor));
+    });
+
     test('other keys are ignored', () {
       final terminal = FakePromptTerminal([
         Keys.char('x'),
@@ -211,6 +248,22 @@ void main() {
       // The header '? Select a version: ›' is 21 columns, three rows at 10
       // columns, plus three option rows: six rows, so it moves up five.
       expect(terminal.output, contains('\r\x1b[5A\x1b[J'));
+    });
+
+    test('counts wrapped and empty lines before collapsing a cancellation', () {
+      final terminal = FakePromptTerminal([Keys.escape], columns: 10);
+
+      final result = promptSelect(
+        terminal,
+        'Long header\n\nPick',
+        options: const ['a', 'b'],
+      );
+
+      // Two wrapped rows, one blank row, one question row, then two options.
+      expect(result, isNull);
+      expect(terminal.output, contains('\r\x1b[5A\x1b[J'));
+      expect(
+          terminal.plainOutput, endsWith('✘ Long header Pick · cancelled\n'));
     });
 
     test('collapses to one line with the chosen option', () {

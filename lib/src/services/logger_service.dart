@@ -138,7 +138,7 @@ class Logger extends ContextualService {
       ),
     );
 
-    // Esc cancels, and a cancelled confirmation is a no.
+    // A cancelled confirmation is a no, even if the default is yes.
     return answer ?? false;
   }
 
@@ -159,7 +159,7 @@ class Logger extends ContextualService {
       if (selection != null) return options[selection];
     }
 
-    // Input is skipped, or the user pressed Esc.
+    // Skipped and cancelled selections use the same fallback.
     if (defaultSelection != null) {
       return options[defaultSelection];
     }

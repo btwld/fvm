@@ -3,6 +3,9 @@ import 'dart:io';
 import 'package:dart_console/dart_console.dart';
 import 'package:tint/tint.dart';
 
+import 'exceptions.dart';
+import 'linux_prompt_key.dart';
+
 /// Keyboard input and output for an interactive prompt.
 ///
 /// [ConsoleTerminal] talks to the real terminal. Tests pass a fake.
@@ -19,21 +22,30 @@ abstract interface class PromptTerminal {
 
 /// [PromptTerminal] backed by `dart_console`.
 class ConsoleTerminal implements PromptTerminal {
-  Console? _console;
-
-  ConsoleTerminal();
-
   // Created on first use so non-interactive runs never touch the terminal.
-  Console get _terminal => _console ??= Console();
+  late final _terminal = Console();
+
+  late final _output = _promptOutput();
+
+  // A zero-sized PTY still displays prompts even if hasTerminal is false.
+  Stdout _promptOutput() {
+    if (stdioType(stdout) == StdioType.terminal) return stdout;
+    if (stdioType(stderr) == StdioType.terminal) return stderr;
+
+    throw ForceExit.unavailable(
+      'Cannot show an interactive prompt. Attach a terminal to stdout or stderr.',
+    );
+  }
 
   @override
-  int? get columns => stdout.hasTerminal ? stdout.terminalColumns : null;
+  int? get columns => _output.hasTerminal ? _output.terminalColumns : null;
 
   @override
-  Key readKey() => _terminal.readKey();
+  Key readKey() =>
+      Platform.isLinux ? readLinuxPromptKey(_terminal) : _terminal.readKey();
 
   @override
-  void write(String text) => stdout.write(text);
+  void write(String text) => _output.write(text);
 }
 
 /// Thrown when the user presses Ctrl+C in a prompt.
@@ -60,7 +72,7 @@ final _activeItemPrefix = '❯'.green();
 /// Asks a yes/no question in the terminal.
 ///
 /// `y` or `n` answers at once and Enter takes [defaultValue]. Returns null
-/// when the user presses Esc. Throws [PromptInterrupted] on Ctrl+C.
+/// on Esc or Ctrl+D. Throws [PromptInterrupted] on Ctrl+C.
 bool? promptConfirm(
   PromptTerminal terminal,
   String message, {
@@ -79,7 +91,7 @@ bool? promptConfirm(
         switch (key.controlChar) {
           case ControlCharacter.enter || ControlCharacter.ctrlJ:
             return frame.answer(question, _yesNo(defaultValue), defaultValue);
-          case ControlCharacter.escape:
+          case ControlCharacter.escape || ControlCharacter.ctrlD:
             frame.cancel(question);
 
             return null;
@@ -101,8 +113,8 @@ bool? promptConfirm(
 /// Asks the user to pick one of [options] in the terminal.
 ///
 /// Arrow keys or `j` and `k` move through the list and wrap at both ends.
-/// Enter picks the highlighted option. Returns its index, or null when the
-/// user presses Esc. Throws [PromptInterrupted] on Ctrl+C.
+/// Enter picks the highlighted option. Returns its index, or null on Esc
+/// or Ctrl+D. Throws [PromptInterrupted] on Ctrl+C.
 int? promptSelect(
   PromptTerminal terminal,
   String message, {
@@ -137,7 +149,8 @@ int? promptSelect(
           control == ControlCharacter.ctrlJ) {
         return frame.answer(question, options[index], index);
       }
-      if (control == ControlCharacter.escape) {
+      if (control == ControlCharacter.escape ||
+          control == ControlCharacter.ctrlD) {
         frame.cancel(question);
 
         return null;
@@ -167,19 +180,24 @@ class _PromptFrame {
 
   _PromptFrame(this._terminal);
 
-  int _rowsFor(String line) {
+  int _rowsFor(String text) {
     final columns = _terminal.columns;
-    final width = line.strip().length;
-    if (columns == null || columns <= 0 || width == 0) return 1;
+    final lines = text.split(RegExp(r'\r?\n'));
+    if (columns == null || columns <= 0) return lines.length;
 
-    return (width + columns - 1) ~/ columns;
+    var rows = lines.length;
+    for (final line in lines) {
+      final width = line.strip().length;
+      if (width > columns) rows += (width - 1) ~/ columns;
+    }
+
+    return rows;
   }
 
   void _clear() {
     if (_rows == 0) return;
     final up = _rows - 1;
     _terminal.write('\r${up > 0 ? '\x1b[${up}A' : ''}$_clearToEnd');
-    _rows = 0;
   }
 
   T run<T>(T Function(_PromptFrame frame) body) {
@@ -196,7 +214,6 @@ class _PromptFrame {
     if (key.isControl && key.controlChar == ControlCharacter.ctrlC) {
       // Leave the frame on screen and start the next output on a fresh line.
       _terminal.write('\n');
-      _rows = 0;
       throw const PromptInterrupted();
     }
 
@@ -205,25 +222,27 @@ class _PromptFrame {
 
   void draw(List<String> lines) {
     _clear();
-    _terminal.write(lines.join('\n'));
-    _rows = lines.fold(0, (total, line) => total + _rowsFor(line));
+    final text = lines.join('\n');
+    _terminal.write(text);
+    _rows = _rowsFor(text);
   }
 
   /// Collapses the frame to one line with the answer, then returns [result].
   T answer<T>(String question, String value, T result) {
-    _clear();
-    _terminal.write(
-      '$_successPrefix${question.bold()}$_valueSeparator ${value.green()}\n',
-    );
+    _finish(_successPrefix, question, value.green());
 
     return result;
   }
 
   /// Collapses the frame to one line that says it was cancelled.
   void cancel(String question) {
+    _finish(_cancelPrefix, question, 'cancelled'.grey());
+  }
+
+  void _finish(String prefix, String question, String value) {
     _clear();
-    _terminal.write(
-      '$_cancelPrefix${question.bold()}$_valueSeparator ${'cancelled'.grey()}\n',
-    );
+    final summary = '$prefix${question.bold()}$_valueSeparator $value'
+        .replaceAll(RegExp(r'[\r\n]+'), ' ');
+    _terminal.write('$summary\n');
   }
 }

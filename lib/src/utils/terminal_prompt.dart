@@ -5,6 +5,7 @@ import 'package:tint/tint.dart';
 
 import 'exceptions.dart';
 import 'linux_prompt_key.dart';
+import 'windows_prompt_key.dart';
 
 /// Keyboard input and output for an interactive prompt.
 ///
@@ -41,8 +42,12 @@ class ConsoleTerminal implements PromptTerminal {
   int? get columns => _output.hasTerminal ? _output.terminalColumns : null;
 
   @override
-  Key readKey() =>
-      Platform.isLinux ? readLinuxPromptKey(_terminal) : _terminal.readKey();
+  Key readKey() {
+    if (Platform.isWindows) return readWindowsPromptKey();
+    if (Platform.isLinux) return readLinuxPromptKey(_terminal);
+
+    return _terminal.readKey();
+  }
 
   @override
   void write(String text) => _output.write(text);

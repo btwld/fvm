@@ -36,6 +36,33 @@ void main() {
       expect(plainOutput(context.get<Logger>()), contains('3.10.0 → 3.10.5'));
     });
 
+    for (final (installed, showHint) in [
+      ('v1.12.13+hotfix.9', true),
+      ('3.10.5-0.1.pre', true),
+      ('V3.10.5', false),
+      ('3.10.6', false),
+      ('unknown', false),
+    ]) {
+      test('checks the stable update hint for $installed', () async {
+        final context = TestFactory.fastContext();
+        FakeFlutterSdkFixture.install(
+          context,
+          FlutterVersion.parse('stable'),
+          state: FakeFlutterSdkState.versionMismatch,
+          mismatchCachedVersion: installed,
+        );
+        final runner = TestFactory.fastCommandRunner(context: context);
+
+        expect(await runner.run(['fvm', 'list']), ExitCode.success.code);
+        final output = plainOutput(context.get<Logger>());
+        expect(output, contains(installed));
+        expect(
+          output,
+          showHint ? contains('$installed → 3.10.5') : isNot(contains('→')),
+        );
+      });
+    }
+
     test('omits channel updates for current, pinned, main and forked SDKs',
         () async {
       final context = TestFactory.fastContext();

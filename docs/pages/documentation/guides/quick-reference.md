@@ -34,7 +34,8 @@ title: Quick Reference
 | `--pin` | use | Pin channel version |
 | `--flavor` | use | Set flavor version |
 | `--setup` | install | Run Flutter setup (default: ON) |
-| `--no-setup` | install, use | Skip setup for faster caching |
+| `--no-setup` | install | Skip downloading SDK dependencies |
+| `--skip-setup` | use | Skip downloading SDK dependencies |
 | `--skip-pub-get` | use, install | Skip dependencies |
 
 ## Workflows

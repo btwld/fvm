@@ -113,7 +113,7 @@ jobs:
 
       - uses: invertase/github-action-dart-analyzer@v1
         with:
-          fatal-infos: false
+          fatal-infos: true
 
       - name: Install lcov
         run: sudo apt-get install lcov

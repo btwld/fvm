@@ -243,13 +243,11 @@ class GeneratorsMapper extends SimpleMapper<Map<Type, Generator>> {
   const GeneratorsMapper();
 
   @override
-  // ignore: avoid-dynamic
   Map<Type, Generator> decode(dynamic value) {
     return {};
   }
 
   @override
-  // ignore: avoid-dynamic
   dynamic encode(Map<Type, Generator> self) {
     return null;
   }

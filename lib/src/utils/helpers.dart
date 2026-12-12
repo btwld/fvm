@@ -427,7 +427,6 @@ T? lookUpDirectoryAncestor<T>({
   required T? Function(Directory) validate,
   void Function(String)? debugPrinter,
 }) {
-  // ignore: no-empty-block
   debugPrinter ??= (String message) {};
   debugPrinter('Looking up directory: ${directory.path}');
   // Check if the current directory is the root

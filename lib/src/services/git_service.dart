@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math';
 
 import 'package:git/git.dart';
 import 'package:path/path.dart' as path;
@@ -14,8 +13,8 @@ import 'cache_service.dart';
 import 'process_service.dart';
 
 /// Cache state for migration decisions.
-/// - missing: no cache directory
-/// - invalid: exists but is not a git repo rooted at the cache path
+/// - missing: no cache yet
+/// - invalid: recognized cache that failed validation
 /// - legacy: non-bare clone (needs migration)
 /// - overbroad: valid bare repo but not a heads/tags-only cache
 /// - ready: bare heads/tags-only cache, ready for use
@@ -40,22 +39,6 @@ class GitService extends ContextualService {
 
   GitService(super.context);
 
-  /// Returns the entity at [entityPath] based on its file system type,
-  /// or null if nothing exists there.
-  static FileSystemEntity? _entityAt(String entityPath) {
-    final type = FileSystemEntity.typeSync(entityPath, followLinks: false);
-    switch (type) {
-      case FileSystemEntityType.directory:
-        return Directory(entityPath);
-      case FileSystemEntityType.file:
-        return File(entityPath);
-      case FileSystemEntityType.link:
-        return Link(entityPath);
-      default:
-        return null;
-    }
-  }
-
   /// Serializes git cache reads and writes through a single file lock.
   Future<T> _withGitCacheLock<T>(Future<T> Function() action) async {
     final lockFile = File('${context.gitCachePath}.lock');
@@ -71,7 +54,9 @@ class GitService extends ContextualService {
 
     try {
       try {
-        lockHandle = await lockFile.open(mode: FileMode.write);
+        // The cache path has not been verified yet. Acquire the lock without
+        // truncating an existing file beside it.
+        lockHandle = await lockFile.open(mode: FileMode.append);
 
         final lockWaitStart = DateTime.now();
         var waitingLogged = false;
@@ -198,15 +183,8 @@ class GitService extends ContextualService {
     if (!baseDir.parent.existsSync()) {
       baseDir.parent.createSync(recursive: true);
     }
-    final stamp =
-        '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(99999)}';
-
-    return Directory(
-      path.join(
-        baseDir.parent.path,
-        '${path.basename(baseDir.path)}.$suffix.$stamp',
-      ),
-    );
+    return baseDir.parent
+        .createTempSync('${path.basename(baseDir.path)}.$suffix.');
   }
 
   /// Runs [action] in a temp directory, cleaning up on failure.
@@ -216,9 +194,6 @@ class GitService extends ContextualService {
     Future<void> Function(Directory tempDir) action,
   ) async {
     final tempDir = _createTempDir(baseDir, suffix);
-    if (tempDir.existsSync()) {
-      await _deleteDirectoryWithRetry(tempDir, requireSuccess: false);
-    }
     try {
       await action(tempDir);
 
@@ -241,7 +216,6 @@ class GitService extends ContextualService {
     await _replaceGitCacheWith(
       targetPath: gitCacheDir.path,
       replacementDir: tempDir,
-      restoreFailureLabel: 'previous cache',
     );
 
     logger.info('Local git cache created successfully!');
@@ -331,21 +305,45 @@ class GitService extends ContextualService {
     );
   }
 
+  /// Only a missing or empty path can be initialized without proof of origin.
+  /// Keep an unknown directory intact, even when its config looks like ours.
+  Future<bool> _hasManagedCache(
+    Directory cache, {
+    bool skipUnrecognized = false,
+  }) async {
+    final type = FileSystemEntity.typeSync(cache.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return false;
+    if (type == FileSystemEntityType.directory) {
+      if (await cache.list(followLinks: false).isEmpty) return false;
+      if (await _isManagedRepository(cache)) return true;
+    }
+    if (skipUnrecognized) return false;
+
+    throw AppException(
+      'Cannot verify the Git cache at ${cache.path}. Move it aside or '
+      'choose a different gitCachePath before retrying.',
+    );
+  }
+
   /// Git resolves commands through repository discovery (upward directory
   /// walk, gitfile redirects, `core.worktree`), so a command run inside a
   /// cache directory that is not a repository rooted at that exact path can
   /// silently target an unrelated repository. Verify the discovered
   /// repository actually lives at [gitCacheDir] before trusting any other
   /// git output about it.
-  Future<bool> _isRepositoryRootedAt(Directory gitCacheDir) async {
+  Future<bool> _isManagedRepository(Directory gitCacheDir) async {
     final String absoluteGitDir;
+    final bool bare;
     try {
       final result = await get<ProcessService>().run(
         'git',
-        args: ['rev-parse', '--absolute-git-dir'],
+        args: ['rev-parse', '--is-bare-repository', '--absolute-git-dir'],
         workingDirectory: gitCacheDir.path,
       );
-      absoluteGitDir = (result.stdout as String).trim();
+      final lines = (result.stdout as String).trimRight().split('\n');
+      if (lines.length != 2) return false;
+      bare = lines.first.trim() == 'true';
+      absoluteGitDir = lines.last;
     } on ProcessException {
       return false;
     }
@@ -359,8 +357,12 @@ class GitService extends ContextualService {
       _resolveExistingPathOrNormalize(gitCacheDir.path),
     );
 
-    // Bare cache: the repository is the cache directory itself.
-    if (resolvedGitDir == resolvedCacheDir) return true;
+    // A checkout's .git directory also resolves to itself. It cannot be
+    // managed independently of its parent working tree.
+    if (bare) {
+      return resolvedGitDir == resolvedCacheDir &&
+          await _matchesCacheOrigin(absoluteGitDir);
+    }
 
     // Legacy clone: the git dir must be a real `.git` directory directly
     // under the cache path. A `.git` file or symlink redirects elsewhere.
@@ -387,9 +389,86 @@ class GitService extends ContextualService {
         _resolveExistingPathOrNormalize((result.stdout as String).trim()),
       );
 
-      return resolvedTopLevel == resolvedCacheDir;
+      return resolvedTopLevel == resolvedCacheDir &&
+          await _matchesCacheOrigin(absoluteGitDir) &&
+          await _canMigrateCheckout(gitCacheDir);
     } on ProcessException {
       return false;
+    }
+  }
+
+  /// A matching checkout can still contain user work. Migration discards
+  /// its working tree, index, stashes and any commits outside origin's refs.
+  Future<bool> _canMigrateCheckout(Directory checkout) async {
+    final git = get<ProcessService>();
+    final status = await git.run(
+      'git',
+      args: [
+        '--no-optional-locks',
+        'status',
+        '--porcelain',
+        '--ignored',
+        '--untracked-files=normal',
+        '--ignore-submodules=none',
+      ],
+      workingDirectory: checkout.path,
+    );
+    if ((status.stdout as String).isNotEmpty) return false;
+
+    final local = await git.run(
+      'git',
+      args: ['rev-list', '--max-count=1', '--all', '--not', '--remotes=origin'],
+      workingDirectory: checkout.path,
+    );
+    return (local.stdout as String).isEmpty;
+  }
+
+  /// Require one effective origin, declared in this repository's own file.
+  /// A second value from an include or global config can change the fetch URL.
+  Future<bool> _matchesCacheOrigin(String gitDir) async {
+    final config = path.join(gitDir, 'config');
+    if (FileSystemEntity.typeSync(config, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return false;
+    }
+    final result = await get<ProcessService>().run(
+      'git',
+      args: [
+        '--git-dir=$gitDir',
+        'config',
+        '--show-origin',
+        '--includes',
+        '--null',
+        '--get-all',
+        'remote.origin.url',
+      ],
+      runInShell: false,
+      throwOnError: false,
+    );
+    if (result.exitCode != 0) return false;
+    final values = (result.stdout as String).split('\x00');
+    if (values.length != 3 ||
+        !values.first.startsWith('file:') ||
+        _normalizeComparablePath(values.first.substring(5)) !=
+            _normalizeComparablePath(config) ||
+        values[1].isEmpty ||
+        values.last.isNotEmpty) {
+      return false;
+    }
+
+    // Older local clones may store an absolute path instead of a file URI.
+    String identity(String value) {
+      final uri = Uri.tryParse(value);
+      if (uri != null && uri.isScheme('file') && uri.host.isEmpty) {
+        return _normalizeComparablePath(uri.toFilePath());
+      }
+      return path.isAbsolute(value) ? _normalizeComparablePath(value) : value;
+    }
+
+    try {
+      return identity(values[1]) == identity(context.flutterUrl);
+    } on UnsupportedError {
+      return false; // Invalid file URI for this platform.
     }
   }
 
@@ -704,42 +783,18 @@ class GitService extends ContextualService {
     );
   }
 
-  /// Cleans up orphaned temp directories from previous failed operations
-  /// (can accumulate on Windows when file locking prevents deletion).
-  Future<void> _cleanupOrphanedTempDirs(Directory parentDir) async {
-    if (!parentDir.existsSync()) return;
-
-    final baseName = path.basename(context.gitCachePath);
-    for (final entity in parentDir.listSync()) {
-      if (entity is! Directory) continue;
-      final name = path.basename(entity.path);
-      // Match patterns for cache temp directories from failed operations.
-      if ((name.startsWith('$baseName.tmp.') ||
-              name.startsWith('$baseName.bare-tmp.') ||
-              name.startsWith('$baseName.heads-tags-tmp.')) &&
-          RegExp(r'\.\d+(_\d+)?$').hasMatch(name)) {
-        await _deleteDirectoryWithRetry(entity, requireSuccess: false);
-      }
-    }
-  }
-
   Future<_GitCacheState> _determineCacheShapeState(
-    Directory gitCacheDir,
-  ) async {
-    if (!gitCacheDir.existsSync()) {
+    Directory gitCacheDir, {
+    bool skipUnrecognized = false,
+  }) async {
+    if (!await _hasManagedCache(
+      gitCacheDir,
+      skipUnrecognized: skipUnrecognized,
+    )) {
       return _GitCacheState.missing;
     }
 
     try {
-      if (!await _isRepositoryRootedAt(gitCacheDir)) {
-        logger.debug(
-          'Git cache at ${gitCacheDir.path} is not a repository rooted at '
-          'the cache path; treating it as invalid.',
-        );
-
-        return _GitCacheState.invalid;
-      }
-
       if (!await _isBareRepository(gitCacheDir.path)) {
         return _GitCacheState.legacy;
       }
@@ -757,7 +812,10 @@ class GitService extends ContextualService {
   }
 
   Future<_GitCacheState> _determineCacheState(Directory gitCacheDir) async {
-    final cacheState = await _determineCacheShapeState(gitCacheDir);
+    final cacheState = await _determineCacheShapeState(
+      gitCacheDir,
+      skipUnrecognized: true,
+    );
 
     return _withConnectivityCheckedState(gitCacheDir, cacheState);
   }
@@ -989,76 +1047,54 @@ class GitService extends ContextualService {
     }
   }
 
-  /// Deletes whatever exists at [entityPath] (file, link, or directory).
-  Future<void> _deleteEntityAt(String entityPath) async {
-    final entity = _entityAt(entityPath);
-    if (entity == null) return;
-    if (entity is Directory) {
-      await _deleteDirectoryWithRetry(entity, requireSuccess: false);
-    } else {
-      entity.deleteSync();
-    }
-  }
-
-  /// Atomically replaces [targetPath] with [replacementDir] using a backup for
-  /// rollback.
+  /// Use a private backup directory. A neighboring directory with a
+  /// temporary-looking name might contain unrelated files.
   Future<void> _atomicDirectorySwap({
     required String targetPath,
     required Directory replacementDir,
-    String restoreFailureLabel = 'previous cache',
   }) async {
-    final targetDir = Directory(targetPath);
-    final existingEntity = _entityAt(targetPath);
-    final backupSuffix =
-        '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(99999)}';
-    final backupPath = path.join(
-      targetDir.parent.path,
-      '${path.basename(targetPath)}.backup.$backupSuffix',
-    );
+    final target = Directory(targetPath);
+    if (!target.existsSync()) {
+      replacementDir.renameSync(targetPath);
+      return;
+    }
 
+    final backupRoot = _createTempDir(target, 'backup');
+    final backup = Directory(path.join(backupRoot.path, 'previous'));
     try {
-      if (existingEntity != null) {
-        await _deleteEntityAt(backupPath);
-        existingEntity.renameSync(backupPath);
-      }
-
+      target.renameSync(backup.path);
       replacementDir.renameSync(targetPath);
     } catch (_) {
-      // Restore from backup if the target was moved but replacement failed
-      if (!targetDir.existsSync()) {
-        final backup = _entityAt(backupPath);
-        if (backup != null) {
-          try {
-            backup.renameSync(targetPath);
-          } on FileSystemException catch (restoreError) {
-            logger.warn(
-              'Failed to restore $restoreFailureLabel: ${restoreError.message}',
-            );
-          }
+      if (backup.existsSync() && !target.existsSync()) {
+        try {
+          backup.renameSync(targetPath);
+        } on FileSystemException catch (error) {
+          logger
+              .warn('Previous cache kept at ${backup.path}: ${error.message}');
         }
+      }
+      // Keep the backup intact if restoration failed.
+      if (!backup.existsSync()) {
+        await _deleteDirectoryWithRetry(backupRoot, requireSuccess: false);
       }
       rethrow;
     }
-
-    await _deleteEntityAt(backupPath);
-    await _cleanupOrphanedTempDirs(targetDir.parent);
+    await _deleteDirectoryWithRetry(backupRoot, requireSuccess: false);
   }
 
   Future<void> _replaceGitCacheWith({
     required String targetPath,
     required Directory replacementDir,
-    String restoreFailureLabel = 'previous cache',
   }) async {
     try {
-      final existingEntity = _entityAt(targetPath);
-      if (existingEntity != null) {
+      // Recheck the target after the potentially long fetch.
+      if (await _hasManagedCache(Directory(targetPath))) {
         await _dissociateInstalledSdksFromGitCache();
       }
 
       await _atomicDirectorySwap(
         targetPath: targetPath,
         replacementDir: replacementDir,
-        restoreFailureLabel: restoreFailureLabel,
       );
     } catch (_) {
       if (replacementDir.existsSync()) {
@@ -1103,7 +1139,6 @@ class GitService extends ContextualService {
     await _replaceGitCacheWith(
       targetPath: currentDir.path,
       replacementDir: tempBareDir,
-      restoreFailureLabel: 'previous cache',
     );
 
     logger.info('Local git cache rebuilt successfully!');
@@ -1148,7 +1183,9 @@ class GitService extends ContextualService {
     Future<T> Function() cloneAction,
   ) {
     return _withGitCacheLock(() async {
-      _cleanupStaleGitCachePackTemps();
+      if (await _hasManagedCache(Directory(context.gitCachePath))) {
+        _cleanupStaleGitCachePackTemps();
+      }
 
       return cloneAction();
     });
@@ -1160,7 +1197,7 @@ class GitService extends ContextualService {
   }) {
     return _withGitCacheLock(() async {
       final cacheDir = Directory(context.gitCachePath);
-      if (cacheDir.existsSync()) {
+      if (await _hasManagedCache(cacheDir)) {
         await _dissociateInstalledSdksFromGitCache();
       }
 

@@ -357,6 +357,170 @@ void main() {
       }
     });
 
+    GitService serviceFor(String cachePath) => GitService(FvmContext.create(
+          isTest: true,
+          configOverrides: AppConfig(
+            cachePath: p.join(tempDir.path, '.fvm'),
+            gitCachePath: cachePath,
+            flutterUrl: remoteDir.path,
+            useGitCache: true,
+          ),
+        ));
+
+    test('preserves recovery files even with a matching origin in config',
+        () async {
+      final cache = Directory(p.join(tempDir.path, 'cache.git'))..createSync();
+      final config = File(p.join(cache.path, 'config'));
+      await runGitCommand([
+        'config',
+        '--file',
+        config.path,
+        'remote.origin.url',
+        remoteDir.path,
+      ]);
+      final originalConfig = config.readAsBytesSync();
+      final marker = File(p.join(cache.path, 'recovery'))
+        ..writeAsStringSync('keep');
+      final lock = File('${cache.path}.lock')..writeAsStringSync('keep too');
+      final git = serviceFor(cache.path);
+
+      await git.ensureBareCacheIfPresent();
+      await expectLater(git.updateLocalMirror(), throwsA(isA<AppException>()));
+      await expectLater(git.removeLocalMirror(), throwsA(isA<AppException>()));
+      await expectLater(
+        git.withPreparedGitCacheForClone(() async => fail('unexpected clone')),
+        throwsA(isA<AppException>()),
+      );
+      expect(marker.readAsStringSync(), 'keep');
+      expect(lock.readAsStringSync(), 'keep too');
+      expect(config.readAsBytesSync(), originalConfig);
+      expect(cache.listSync(), hasLength(2));
+    });
+
+    test('refuses to repurpose a working cache with another origin', () async {
+      final cache = p.join(tempDir.path, 'cache.git');
+      final git = serviceFor(cache);
+      await git.updateLocalMirror();
+      final other = p.join(tempDir.path, 'other.git');
+      await runGitCommand(['remote', 'set-url', 'origin', other],
+          workingDirectory: cache);
+      final config = File(p.join(cache, 'config'));
+      final originalConfig = config.readAsBytesSync();
+      final refs = await _gitRefs(cache);
+
+      await expectLater(git.updateLocalMirror(), throwsA(isA<AppException>()));
+      await expectLater(git.removeLocalMirror(), throwsA(isA<AppException>()));
+      expect(config.readAsBytesSync(), originalConfig);
+      expect(await _gitRefs(cache), refs);
+    });
+
+    test('a checkout metadata directory is not a bare mirror', () async {
+      final checkout = p.join(tempDir.path, 'checkout');
+      await runGitCommand(['clone', remoteDir.path, checkout]);
+      final metadata = p.join(checkout, '.git');
+      final git = serviceFor(metadata);
+      final refs = await _gitRefs(checkout);
+
+      await git.ensureBareCacheIfPresent();
+      await expectLater(git.updateLocalMirror(), throwsA(isA<AppException>()));
+      await expectLater(git.removeLocalMirror(), throwsA(isA<AppException>()));
+      expect(await _gitRefs(checkout), refs);
+    });
+
+    for (final change in [
+      'staged',
+      'unstaged',
+      'ignored',
+      'untracked',
+      'committed'
+    ]) {
+      test('preserves $change changes in a matching legacy checkout', () async {
+        final cache = p.join(tempDir.path, 'checkout');
+        await runGitCommand(['clone', remoteDir.path, cache]);
+        final file = File(p.join(
+            cache,
+            change == 'untracked' || change == 'ignored'
+                ? 'notes'
+                : 'README.md'))
+          ..writeAsStringSync('keep');
+        if (change == 'ignored') {
+          File(p.join(cache, '.git', 'info', 'exclude'))
+              .writeAsStringSync('notes\n');
+        }
+        if (change == 'staged' || change == 'committed') {
+          await runGitCommand(['add', 'README.md'], workingDirectory: cache);
+        }
+        if (change == 'committed') {
+          await runGitCommand([
+            '-c',
+            'user.name=FVM Tests',
+            '-c',
+            'user.email=tests@fvm.app',
+            'commit',
+            '-m',
+            'unpublished',
+          ], workingDirectory: cache);
+        }
+        final git = serviceFor(cache);
+        final refs = await _gitRefs(cache);
+        final index = File(p.join(cache, '.git', 'index'));
+        final before = index.readAsBytesSync();
+
+        await git.ensureBareCacheIfPresent();
+        await expectLater(
+            git.updateLocalMirror(), throwsA(isA<AppException>()));
+        await expectLater(
+            git.removeLocalMirror(), throwsA(isA<AppException>()));
+        expect(file.readAsStringSync(), 'keep');
+        expect(index.readAsBytesSync(), before);
+        expect(await _gitRefs(cache), refs);
+      });
+    }
+
+    test('keeps similarly named sibling directories during cache creation',
+        () async {
+      final cache = p.join(tempDir.path, 'cache.git');
+      final marker = File(p.join('$cache.tmp.1234', 'recovery'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('keep');
+      await serviceFor(cache).updateLocalMirror();
+      expect(marker.readAsStringSync(), 'keep');
+      await _expectHeadsTagsOnlyCache(cache);
+    });
+
+    test('requires a single local origin even when an include matches',
+        () async {
+      final cache = p.join(tempDir.path, 'cache.git');
+      final git = serviceFor(cache);
+      await runGitCommand(['init', '--bare', cache]);
+      final included = p.join(tempDir.path, 'included.config');
+      await runGitCommand([
+        'config',
+        '--file',
+        included,
+        'remote.origin.url',
+        remoteDir.path,
+      ]);
+      await runGitCommand(['config', 'include.path', included],
+          workingDirectory: cache);
+      await expectLater(git.updateLocalMirror(), throwsA(isA<AppException>()));
+
+      // An included URL plus a valid local URL is also ambiguous.
+      await runGitCommand(
+          ['config', '--add', 'remote.origin.url', remoteDir.path],
+          workingDirectory: cache);
+      await expectLater(git.updateLocalMirror(), throwsA(isA<AppException>()));
+
+      await runGitCommand(['config', '--unset', 'include.path'],
+          workingDirectory: cache);
+      await runGitCommand(
+          ['config', '--add', 'remote.origin.url', remoteDir.path],
+          workingDirectory: cache);
+      await expectLater(git.removeLocalMirror(), throwsA(isA<AppException>()));
+      expect(await _gitConfigValues(cache, 'remote.origin.url'),
+          [remoteDir.path, remoteDir.path]);
+    });
+
     test('creates heads/tags git cache when cache directory is missing',
         () async {
       await _addHiddenAndTagRefs(remoteDir);
@@ -399,27 +563,20 @@ void main() {
         expect(refsBefore, contains('refs/pull/1/head'));
         expect(refsBefore, contains('refs/tags/test-tag'));
 
-        final missingRemote = p.join(tempDir.path, 'missing_remote');
-        final context = FvmContext.create(
-          isTest: true,
-          configOverrides: AppConfig(
-            cachePath: p.join(tempDir.path, '.fvm'),
-            gitCachePath: gitCachePath,
-            flutterUrl: missingRemote,
-            useGitCache: true,
-          ),
-        );
-
-        final gitService = GitService(context);
+        // Keep the configured origin identical so this exercises a failed
+        // fetch after identity validation, rather than an origin mismatch.
+        final gitService = serviceFor(gitCachePath);
+        final config = File(p.join(gitCachePath, 'config'));
+        final configBefore = config.readAsBytesSync();
+        remoteDir.renameSync(p.join(tempDir.path, 'unavailable'));
         await expectLater(
           gitService.updateLocalMirror(),
           throwsA(isA<ProcessException>()),
         );
 
         expect(Directory(gitCachePath).existsSync(), isTrue);
-        final refsAfter = await _gitRefs(gitCachePath);
-        expect(refsAfter, contains('refs/pull/1/head'));
-        expect(refsAfter, contains('refs/tags/test-tag'));
+        expect(await _gitRefs(gitCachePath), refsBefore);
+        expect(config.readAsBytesSync(), configBefore);
       },
     );
 
@@ -514,7 +671,7 @@ void main() {
       expect(stableResult.stdout.toString().trim(), stableSha);
     });
 
-    test('recreates git cache when cache directory is invalid', () async {
+    test('creates git cache when cache directory is empty', () async {
       final gitCachePath = p.join(tempDir.path, 'cache.git');
 
       Directory(gitCachePath).createSync(recursive: true);
@@ -689,21 +846,11 @@ void main() {
 
     test('removeLocalMirror deletes git cache directory', () async {
       final gitCachePath = p.join(tempDir.path, 'cache.git');
-      final context = FvmContext.create(
-        isTest: true,
-        configOverrides: AppConfig(
-          cachePath: p.join(tempDir.path, '.fvm'),
-          gitCachePath: gitCachePath,
-          flutterUrl: remoteDir.path,
-          useGitCache: true,
-        ),
-      );
-
-      final cacheDir = Directory(gitCachePath)..createSync(recursive: true);
-      File(p.join(cacheDir.path, 'marker')).writeAsStringSync('cache');
+      final gitService = serviceFor(gitCachePath);
+      await gitService.updateLocalMirror();
+      final cacheDir = Directory(gitCachePath);
       expect(cacheDir.existsSync(), isTrue);
 
-      final gitService = GitService(context);
       final deleted = await gitService.removeLocalMirror();
 
       expect(deleted, isTrue);
@@ -954,10 +1101,14 @@ Future<void> main(List<String> args) async {
         // Invalid caches are skipped here, not migrated in place.
         expect(File(p.join(gitCacheDir.path, 'junk.txt')).existsSync(), isTrue);
 
-        await gitService.updateLocalMirror();
+        await expectLater(
+          gitService.updateLocalMirror(),
+          throwsA(isA<AppException>()),
+        );
 
         await _expectVictimRepositoryIntact(victimDir);
-        await _expectHeadsTagsOnlyCache(gitCacheDir.path);
+        expect(File(p.join(gitCacheDir.path, 'junk.txt')).readAsStringSync(),
+            'junk');
       },
     );
 
@@ -990,10 +1141,13 @@ Future<void> main(List<String> args) async {
 
         await _expectVictimRepositoryIntact(victimDir);
 
-        await gitService.updateLocalMirror();
+        await expectLater(
+          gitService.updateLocalMirror(),
+          throwsA(isA<AppException>()),
+        );
 
         await _expectVictimRepositoryIntact(victimDir);
-        await _expectHeadsTagsOnlyCache(gitCacheDir.path);
+        expect(File(p.join(gitCacheDir.path, '.git')).existsSync(), isTrue);
       },
     );
 
@@ -1029,10 +1183,14 @@ Future<void> main(List<String> args) async {
 
         await _expectVictimRepositoryIntact(victimDir);
 
-        await gitService.updateLocalMirror();
+        await expectLater(
+          gitService.updateLocalMirror(),
+          throwsA(isA<AppException>()),
+        );
 
         await _expectVictimRepositoryIntact(victimDir);
-        await _expectHeadsTagsOnlyCache(gitCacheDir.path);
+        expect(
+            Directory(p.join(gitCacheDir.path, '.git')).existsSync(), isTrue);
       },
     );
   });

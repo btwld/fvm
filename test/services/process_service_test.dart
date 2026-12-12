@@ -54,6 +54,51 @@ void main() {
     );
 
     test(
+      'git commands keep configuration passed through the environment',
+      () async {
+        // GIT_CONFIG_COUNT and its key/value pairs carry configuration (the
+        // equivalent of `git -c`), not a repository location. CI injects an
+        // insteadOf rewrite this way to authenticate private dependencies.
+        final result = await processService.run(
+          'git',
+          args: ['config', 'fvm.test-key'],
+          environment: {
+            'GIT_CONFIG_COUNT': '1',
+            'GIT_CONFIG_KEY_0': 'fvm.test-key',
+            'GIT_CONFIG_VALUE_0': 'fvm-test-value',
+          },
+        );
+
+        expect((result.stdout as String).trim(), 'fvm-test-value');
+      },
+    );
+
+    test(
+      'dart commands keep configuration passed through the environment',
+      () async {
+        final script = File(p.join(tempDir.path, 'print_git_config.dart'))
+          ..writeAsStringSync(
+            "import 'dart:io';\n"
+            "void main() {\n"
+            "  stdout.write(Platform.environment['GIT_CONFIG_COUNT'] ?? 'unset');\n"
+            '}\n',
+          );
+
+        final result = await processService.run(
+          'dart',
+          args: [script.path],
+          environment: {
+            'GIT_CONFIG_COUNT': '1',
+            'GIT_CONFIG_KEY_0': 'fvm.test-key',
+            'GIT_CONFIG_VALUE_0': 'fvm-test-value',
+          },
+        );
+
+        expect(result.stdout as String, '1');
+      },
+    );
+
+    test(
       'dart commands ignore repository-scoped environment variables',
       () async {
         // The SDK tools spawn git subprocesses that inherit this environment.

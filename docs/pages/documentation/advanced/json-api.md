@@ -43,7 +43,7 @@ Patch upgrades include the project directory and the `fvm` arguments to run.
 
 ### context
 
-Returns FVM environment information.
+Returns selected settings and paths for the current FVM installation.
 
 ```bash
 fvm api context [--compress]
@@ -207,7 +207,17 @@ fvm api releases [options]
 
 ### `context`
 
-Returns information about the FVM's current context.
+Returns the FVM version, effective settings and local paths. Paths can include
+usernames and project names. Review them before sharing the output.
+
+The response omits environment variables, raw configuration, internal debug
+fields and paths containing `://`. It includes `flutterUrl` only for the default
+Flutter repository. Clients that read `context.config` or `context.environment`
+in earlier versions should use the individual settings below.
+
+`skipInputRequested` records the explicit `--fvm-skip-input` flag. `skipInput`
+also accounts for CI and non-interactive input. `lastUpdateCheck` is an ISO 8601
+timestamp or `null`.
 
 **Usage:**
 
@@ -224,7 +234,7 @@ fvm api context [options]
 ```json
 {
   "context": {
-    "fvmVersion": "3.0.14",
+    "fvmVersion": "4.3.2",
     "workingDirectory": "/path/to/project",
     "isTest": false,
     "fvmDir": "/path/to/.fvm",
@@ -238,13 +248,13 @@ fvm api context [options]
     "globalCacheLink": "/path/to/.fvm/default",
     "globalCacheBinPath": "/path/to/.fvm/default/bin",
     "versionsCachePath": "/path/to/.fvm/versions",
-    "configPath": "/Users/username/Library/Application Support/fvm/.fvmrc",
+    "projectsRegistryPath": "/path/to/.fvm/projects.json",
+    "appConfigPath": "/path/to/config/.fvmrc",
     "isCI": false,
-    "id": "MAIN",
-    "args": [
-      "api",
-      "info"
-    ]
+    "skipInputRequested": false,
+    "skipInput": false,
+    "stdinHasTerminal": true,
+    "logLevel": "info"
   }
 }
 ```

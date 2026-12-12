@@ -389,6 +389,147 @@ void main() {
       expect(flutterSdkLink.targetSync(), equals(cacheVersion.directory));
     });
 
+    group('switching SDKs', () {
+      late UpdateProjectReferencesWorkflow workflow;
+      late Project project;
+      late Link sdk;
+
+      setUp(() async {
+        workflow = UpdateProjectReferencesWorkflow(
+          TestFactory.context(privilegedAccess: true),
+        );
+        project = await workflow(
+          Project.loadFromDirectory(tempDirs.create()),
+          createCacheVersion('3.22.0'),
+          flavor: 'qa',
+        );
+        sdk = Link(p.join(project.localFvmPath, 'flutter_sdk'));
+      });
+
+      for (final path in ['.', 'versions', 'versions/team']) {
+        test('rejects a linked .fvm/$path before changing files', () async {
+          final dir =
+              Directory(p.normalize(p.join(project.localFvmPath, path)));
+          final outside = p.join(tempDirs.create().path, 'target');
+          if (dir.existsSync()) dir.renameSync(outside);
+          final link = Link(dir.path)..createSync(outside);
+          final original = {
+            for (final path in [
+              project.configPath,
+              project.legacyConfigPath,
+              p.join(project.localFvmPath, 'version'),
+              p.join(project.localFvmPath, 'release'),
+            ])
+              path: File(path).readAsStringSync(),
+          };
+          final oldTarget = sdk.targetSync();
+          final version = createCacheVersion('team/stable');
+
+          await expectLater(
+            workflow(project, version, flavor: 'qa', force: true),
+            throwsA(isA<AppDetailedException>()),
+          );
+
+          original.forEach((path, data) {
+            expect(File(path).readAsStringSync(), data, reason: path);
+          });
+          expect(sdk.targetSync(), oldTarget);
+          expect(Link(project.localVersionSymlinkPath).targetSync(), oldTarget);
+          expect(link.targetSync(), outside);
+          expect(
+              Link(p.join(project.localVersionsCachePath, 'team', 'stable'))
+                  .existsSync(),
+              isFalse);
+        });
+      }
+
+      test('a late link failure restores both configs, metadata and SDK',
+          () async {
+        final original = {
+          for (final path in [
+            project.configPath,
+            project.legacyConfigPath,
+            p.join(project.localFvmPath, 'version'),
+            p.join(project.localFvmPath, 'release'),
+          ])
+            path: File(path).readAsBytesSync(),
+        };
+        final oldTarget = sdk.targetSync();
+        final versions = project.localVersionsCachePath;
+        await Process.run('chmod', ['555', versions]);
+        try {
+          await expectLater(
+            workflow(project, createCacheVersion('stable'), flavor: 'qa'),
+            throwsA(isA<AppDetailedException>()),
+          );
+          original.forEach((path, bytes) {
+            expect(File(path).readAsBytesSync(), bytes, reason: path);
+          });
+          expect(sdk.targetSync(), oldTarget);
+          expect(Link(project.localVersionSymlinkPath).targetSync(), oldTarget);
+        } finally {
+          await Process.run('chmod', ['755', versions]);
+        }
+      });
+
+      test('preserves an occupied link slot and its previous pin', () async {
+        final collision = File(p.join(project.localVersionsCachePath, 'stable'))
+          ..writeAsStringSync('mine');
+        await expectLater(
+          workflow(project, createCacheVersion('stable'), flavor: 'qa'),
+          throwsA(isA<AppDetailedException>()),
+        );
+        expect(collision.readAsStringSync(), 'mine');
+        final reloaded = Project.loadFromDirectory(Directory(project.path));
+        expect(reloaded.config, project.config);
+        expect(Link(project.localVersionSymlinkPath).targetSync(),
+            sdk.targetSync());
+      });
+
+      test('removes only the old SDK link when switching to a fork', () async {
+        final marker = File(p.join(project.localVersionsCachePath, 'notes'))
+          ..writeAsStringSync('mine');
+        final other = Link(p.join(project.localVersionsCachePath, 'other'))
+          ..createSync(tempDirs.create().path);
+        final version = createCacheVersion('team/3.22.0@beta');
+        final updated = await workflow(project, version, flavor: 'qa');
+        expect(Link(project.localVersionSymlinkPath).existsSync(), isFalse);
+        expect(Link(updated.localVersionSymlinkPath).targetSync(),
+            version.directory);
+        expect(sdk.targetSync(), version.directory);
+        expect(updated.flavors['qa'], version.nameWithAlias);
+        expect(marker.readAsStringSync(), 'mine');
+        expect(other.existsSync(), isTrue);
+      });
+
+      test('preserves relative targets in different parent directories',
+          () async {
+        final pin = Link(project.localVersionSymlinkPath);
+        for (final link in [pin, sdk]) {
+          link.deleteSync();
+          link.createSync('local-sdk');
+        }
+        await workflow(project, createCacheVersion('beta'));
+        expect(pin.targetSync(), 'local-sdk');
+      });
+
+      test('leaves the versions path alone with links disabled', () async {
+        final disabled = UpdateProjectReferencesWorkflow(
+          TestFactory.context(privilegedAccess: false),
+        );
+        final original = Link(project.localVersionSymlinkPath).targetSync();
+        final versions = Directory(project.localVersionsCachePath);
+        final target =
+            versions.renameSync(p.join(tempDirs.create().path, 'old'));
+        Link(versions.path).createSync(target.path);
+        final updated = await disabled(project, createCacheVersion('beta'));
+        expect(updated.pinnedVersion?.name, 'beta');
+        expect(Link(project.localVersionSymlinkPath).targetSync(), original);
+        expect(Link(updated.localVersionSymlinkPath).existsSync(), isFalse);
+        expect(sdk.existsSync(), isFalse);
+      });
+    }, skip: Platform.isWindows);
+
     test('should handle file system errors gracefully', () async {
       // Skip on Windows where file permissions are different
       if (Platform.isWindows) {
@@ -415,10 +556,12 @@ void main() {
         final workflow = UpdateProjectReferencesWorkflow(runner.context);
 
         // Should throw an exception due to permission error
-        expect(
-          () => workflow.call(project, cacheVersion, force: true),
+        final before = File(project.configPath).readAsBytesSync();
+        await expectLater(
+          workflow.call(project, cacheVersion, force: true),
           throwsA(isA<AppDetailedException>()),
         );
+        expect(File(project.configPath).readAsBytesSync(), before);
       } finally {
         // Restore permissions for cleanup
         await Process.run('chmod', ['755', fvmDir.path]);

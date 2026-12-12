@@ -8,18 +8,23 @@ import 'base_service.dart';
 
 class ProcessService extends ContextualService {
   /// Environment variables that bind a git invocation to a specific
-  /// repository (the set reported by `git rev-parse --local-env-vars`).
+  /// repository (the set reported by `git rev-parse --local-env-vars`,
+  /// minus the configuration carriers listed below).
   ///
   /// These override git's repository discovery, and git hooks export some
   /// of them (linked-worktree hooks export an absolute `GIT_DIR`), so
   /// inheriting them would redirect FVM's git commands away from the
   /// directory they run in. Transport and authentication variables such
   /// as `GIT_SSH_COMMAND` and `GIT_ASKPASS` are preserved.
+  ///
+  /// `GIT_CONFIG`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` are also
+  /// reported by `git rev-parse --local-env-vars`, but they carry
+  /// configuration (the equivalent of `git -c`) rather than a repository
+  /// location, so they are passed through. Scrubbing them silently dropped
+  /// config injected through the environment, such as the `insteadOf`
+  /// rewrite CI uses to authenticate private git dependencies.
   static const _gitRepositoryScopedEnvVars = {
     'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-    'GIT_CONFIG',
-    'GIT_CONFIG_PARAMETERS',
-    'GIT_CONFIG_COUNT',
     'GIT_OBJECT_DIRECTORY',
     'GIT_DIR',
     'GIT_WORK_TREE',

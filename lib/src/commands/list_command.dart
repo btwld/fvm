@@ -8,8 +8,8 @@ import '../services/logger_service.dart';
 import '../services/project_registry_service.dart';
 import '../services/project_service.dart';
 import '../services/releases_service/models/flutter_releases_model.dart';
-import '../services/releases_service/models/version_model.dart';
 import '../services/releases_service/releases_client.dart';
+import '../utils/compare_semver.dart';
 import '../utils/exceptions.dart';
 import '../utils/helpers.dart';
 import 'base_command.dart';
@@ -23,6 +23,38 @@ class ListCommand extends BaseFvmCommand {
   final description = 'Lists all Flutter SDK versions installed by FVM';
 
   ListCommand(super.context);
+
+  String _versionCell(
+    CacheFlutterVersion version,
+    FlutterReleasesResponse releases,
+  ) {
+    if (version.isNotSetup) return yellow.wrap('Need setup*') ?? 'Need setup*';
+
+    final installed = version.flutterSdkVersion ?? '';
+    if (!version.isChannel ||
+        version.isMain ||
+        version.fromFork ||
+        installed.isEmpty) {
+      return installed;
+    }
+
+    String withoutPrefix(String value) =>
+        value.startsWith('v') || value.startsWith('V')
+            ? value.substring(1)
+            : value;
+
+    final latest = releases.latestChannelRelease(version.name).version;
+    try {
+      if (compareSemver(withoutPrefix(latest), withoutPrefix(installed)) > 0) {
+        return '$installed ${Icons.arrowRight} ${green.wrap(latest)}';
+      }
+    } on FormatException {
+      // A custom build label is not enough evidence to recommend an update.
+      return installed;
+    }
+
+    return installed;
+  }
 
   /// Displays a formatted table of Flutter SDK versions
   void displayVersionsTable(
@@ -43,47 +75,8 @@ class ListCommand extends BaseFvmCommand {
       ..insertColumn(header: 'Projects', alignment: TextAlignment.left);
 
     for (var version in cacheVersions) {
-      var printVersion = version.nameWithAlias;
-      FlutterSdkRelease? latestRelease;
-
-      // Get latest channel release for channels
-      if (version.isChannel && !version.isMain) {
-        if (version.releaseChannel != null) {
-          latestRelease = releases.latestChannelRelease(
-            version.releaseChannel!.name,
-          );
-        }
-      }
-
-      // Look up release information
+      final printVersion = version.nameWithAlias;
       final release = releases.fromVersion(version.flutterSdkVersion ?? '');
-
-      String releaseDate = '';
-      String channel = '';
-
-      if (release != null) {
-        releaseDate = friendlyDate(release.releaseDate);
-        channel = release.channel.name;
-      }
-
-      String flutterSdkVersion = version.flutterSdkVersion ?? '';
-
-      // Generate version output with formatting
-      String getVersionOutput() {
-        if (version.isNotSetup) {
-          return flutterSdkVersion = '${yellow.wrap('Need setup*')}';
-        }
-        if (latestRelease != null && version.isChannel) {
-          // If its not the latest version
-          if (latestRelease.version != version.flutterSdkVersion) {
-            return '$flutterSdkVersion ${Icons.arrowRight} ${(green.wrap(latestRelease.version))}';
-          }
-
-          return flutterSdkVersion;
-        }
-
-        return flutterSdkVersion;
-      }
 
       String projectsCell() {
         if (usage == null) return '-';
@@ -99,10 +92,10 @@ class ListCommand extends BaseFvmCommand {
         ..insertRows([
           [
             printVersion,
-            channel,
-            getVersionOutput(),
+            release?.channel.name ?? '',
+            _versionCell(version, releases),
             version.dartSdkVersion ?? '',
-            releaseDate,
+            release == null ? '' : friendlyDate(release.releaseDate),
             globalVersion == version ? (green.wrap(Icons.circle) ?? '') : '',
             localVersion == printVersion && localVersion != null
                 ? (green.wrap(Icons.circle) ?? '')

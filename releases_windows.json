@@ -1,11 +1,21 @@
 {
   "base_url": "https://storage.googleapis.com/flutter_infra_release/releases",
   "current_release": {
-    "beta": "45805c891c14ffae3c43197b92a43e589014a460",
+    "beta": "4c0747575830a9ba9c3355977ccb53fabe6a6657",
     "dev": "13a2fb10b838971ce211230f8ffdd094c14af02c",
     "stable": "493b58a7f990b9f69491a0116208c713946ece77"
   },
   "releases": [
+    {
+      "hash": "4c0747575830a9ba9c3355977ccb53fabe6a6657",
+      "channel": "beta",
+      "version": "3.52.0-0.1.pre",
+      "dart_sdk_version": "3.15.0 (build 3.15.0-235.1.beta)",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-12T01:03:56.582665Z",
+      "archive": "beta/windows/flutter_windows_3.52.0-0.1.pre-beta.zip",
+      "sha256": "b94c9bc0729aca64de92271b765ac32cf3341c0ee4d14078a5fe7669987ffbf5"
+    },
     {
       "hash": "493b58a7f990b9f69491a0116208c713946ece77",
       "channel": "stable",

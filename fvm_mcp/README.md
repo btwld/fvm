@@ -1,128 +1,88 @@
 # fvm_mcp
 
-MCP server that mirrors the FVM CLI as tools (stdio transport). Read-only JSON endpoints are passed through verbatim; writes are non-interactive on FVM ≥ 3.2.
-Current release status: **alpha** (`0.0.1-alpha.1`).
+Use [Flutter Version Manager](https://github.com/btwld/fvm) from an MCP client over stdio or directly from a Dart agent. Both entry points share the same tool descriptions, argument validation and FVM version checks.
 
-## Prerequisites
+Install FVM on `PATH` first. Building from source and using the Dart library require Dart 3.9 or later, below 4.0.
 
-- `fvm` must be installed and available on `PATH`.
-- For source execution: Dart SDK `>=3.9.0 <4.0.0`.
+## Run the server
 
-## Run From Source
+From the repository root, run the following commands.
 
-```bash
+```sh
 cd fvm_mcp
 dart pub get
-dart run bin/fvm_mcp.dart
+dart run bin/fvm_mcp.dart --read-only
 ```
 
-MCP client config (source mode):
-
-```json
-{
-  "command": "dart",
-  "args": ["run", "bin/fvm_mcp.dart"],
-  "cwd": "/absolute/path/to/repo/fvm_mcp"
-}
-```
-
-## Install Standalone Binary
-
-`fvm_mcp` releases publish prebuilt binaries on GitHub for Linux, macOS, and Windows.
-
-- Download the archive for your platform from the tagged release:
-  - `fvm_mcp-<version>-linux-x64.tar.gz`
-  - `fvm_mcp-<version>-macos.tar.gz`
-  - `fvm_mcp-<version>-windows-x64.zip`
-- Extract the binary.
-- Add it to your `PATH`.
-- Configure your MCP client to launch it over stdio.
-
-MCP client config (binary mode):
+For a local install, run `dart pub global activate --source path .` from the same folder. Add the Dart global executable directory to `PATH`. Configure a client to start the installed command with this JSON.
 
 ```json
 {
   "command": "fvm_mcp",
-  "args": []
+  "args": ["--read-only"]
 }
 ```
 
-### Tools
+The server reads newline-delimited MCP messages on stdin. Stdout is reserved for protocol messages. To run from source in a client, use `dart` as the command, set the working directory to `fvm_mcp` and pass `["run", "bin/fvm_mcp.dart", "--read-only"]`.
 
-- Read-only JSON: `fvm.api.list`, `fvm.api.releases`, `fvm.api.context`, `fvm.api.project`.
-- Mutating (FVM ≥ 3.2.0): `fvm.install`, `fvm.remove`, `fvm.use`, `fvm.global`.
-- Proxies: `fvm.flutter`, `fvm.dart`, `fvm.exec`, `fvm.spawn`.
+**Omitting `--read-only` preserves full access.** Full access includes `fvm.exec`, which can run arbitrary commands with the server user's permissions. Use it only with trusted clients and projects. Prefer a trusted native `fvm.exe` on Windows. Batch launchers reject shell-sensitive arguments.
 
-JSON API flags and response fields follow the FVM docs. Command flags and routing order follow the FVM commands reference.
+## Use the Dart agent library
 
-### Version Gates
+From a Dart package, point `fvm_mcp` at this source tree.
 
-- JSON API available since 3.1.0; api context fix in 3.1.2 → gate at ≥ 3.1.2.
-- Mutating tools require non-interactive support via `--fvm-skip-input` (≥ 3.2.0).
+```yaml
+dependencies:
+  fvm_mcp:
+    path: ../fvm/fvm_mcp
+```
 
-### Embed into FVM (`fvm mcp`)
-
-Add a subcommand to the FVM CLI that constructs a stdio channel and calls `FvmMcpServer.start(...)`. This keeps the MCP surface version-locked to the installed FVM.
+Import the public library. Call `FvmTools.discover()` once and offer only the returned `tools` to the agent. A host may supply an absolute path to a trusted executable through `executable`.
 
 ```dart
-// lib/src/commands/mcp_command.dart  (inside FVM CLI)
-import 'dart:io';
-import 'package:dart_mcp/stdio.dart';
-import 'package:fvm_mcp/src/server.dart';
-import 'package:args/command_runner.dart';
+import 'package:fvm_mcp/fvm_mcp.dart';
 
-class McpCommand extends Command<int> {
-  @override
-  final name = 'mcp';
-  @override
-  final description = 'Start the embedded MCP server over stdio.';
-
-  @override
-  Future<int> run() async {
-    final channel = stdioChannel(input: stdin, output: stdout);
-    final server = await FvmMcpServer.start(channel: channel);
-    await server.done;
-    return 0;
-  }
+Future<CallToolResult> inspectCache() async {
+  final agent = await FvmTools.discover();
+  return agent.callTool(CallToolRequest(
+    name: 'fvm.api.list',
+    arguments: {'skip_size_calculation': true},
+  ));
 }
-
-// In the CLI entry, add:  runner.addCommand(McpCommand());
 ```
 
-## Deployment Plan
+Run [the example](example/agent.dart) with `dart run example/agent.dart`. No model credentials or background service are required. The library defaults to read-only. Pass `readOnly: false` only when your host authorizes mutations and arbitrary commands. Check `result.isError == true` before consuming text as JSON.
 
-- Source of truth for version:
-  - `fvm_mcp/pubspec.yaml`
-  - `fvm_mcp/lib/src/server.dart` (`FVM_MCP_VERSION` default)
-- Release notes source:
-  - `fvm_mcp/CHANGELOG.md` section matching the tagged version
-- Release tag format:
-  - `fvm-mcp-v<semver>` (example: `fvm-mcp-v0.0.1-alpha.1`)
-- CI/CD workflow:
-  - `.github/workflows/release-fvm-mcp.yml`
-- Release outputs:
-  - Platform archives (Linux/macOS/Windows)
-  - `SHA256SUMS` checksum file
-- Consumer install path:
-  - Download binary archive from GitHub release
-  - Extract binary and place on `PATH`
-  - Point MCP client at binary command
+Hosts that already have an MCP stream can use `FvmMcpServer.start(channel: channel, readOnly: true)` and await `server.done`. As with the standalone binary, omitting the flag on this transport preserves full access.
 
-## Automated Deployment
+## Tool availability
 
-`release-fvm-mcp.yml` is fully automated:
+| FVM | Tools | Access |
+| --- | --- | --- |
+| 3.1.2+ | `fvm.api.list`, `fvm.api.releases`, `fvm.api.context` | Queries |
+| 4.0+ | `fvm.api.project` | Query. With 3.1.2–3.x this needs full access because loading a legacy project can migrate its config. |
+| 4.3.0+ | `fvm.api.cleanup` | Preview upgrades, unused versions and removal candidates. No SDK is removed. |
+| 3.2.0+ | `fvm.install`, `fvm.remove`, `fvm.use`, `fvm.global` | Full access, with `--fvm-skip-input` |
+| All detected versions | `fvm.flutter`, `fvm.dart`, `fvm.exec`, `fvm.spawn` | Full access |
 
-- Triggered by pushing tags that match `fvm-mcp-v*`.
-- Validates tag/version alignment against package and runtime server version.
-- Validates that `fvm_mcp/CHANGELOG.md` contains a section for the tagged version.
-- Builds binaries on GitHub-hosted runners.
-- Publishes release assets and checksums to GitHub Releases.
+- `fvm.remove` requires one version. Bulk removal is unavailable. For `fvm.global` choose one of `version` or `unlink: true`.
+- `fvm.api.context` includes selected settings and paths. Environment variables, raw configuration and private remotes are omitted even when the installed CLI predates this protection.
+- `fvm.api.project` omits the configured Flutter remote and reduces the pubspec to name, version and SDK constraints. Always check the returned project path. FVM can resolve an ancestor or fall back to the working directory.
+- Read-only mode restricts callable tools. It does not isolate local files or the network. Paths may identify users and projects, release lookups can contact Flutter, and older FVM versions can perform startup checks. Proxy output comes from the invoked program and may contain sensitive data.
+- Long commands report progress when the caller supplies a progress token. A timeout stops the direct child. A separate descendant may still be running, so check project state before retrying a failed write.
 
-### Safety
+## Development and release
 
-- Mutating tools are marked “state-changing”.
-- `remove` supports specific `version` removal only.
-- Proxies honor FVM’s routing order (project → ancestor → global → PATH).
+```sh
+dart pub get --enforce-lockfile
+dart format --output=none --set-exit-if-changed .
+dart analyze --fatal-infos
+dart test
+mkdir -p build
+dart compile exe bin/fvm_mcp.dart -o build/fvm_mcp
+```
+
+The [release workflow](../.github/workflows/release-fvm-mcp.yml) currently builds Linux x64 archives and SHA256 checksums. A release tag `fvm-mcp-v<version>` must match the package version, the server's default `FVM_MCP_VERSION` and a [changelog](CHANGELOG.md) heading.
 
 ## License
 

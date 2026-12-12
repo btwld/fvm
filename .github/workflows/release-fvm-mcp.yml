@@ -38,7 +38,7 @@ jobs:
 
       - name: fvm_mcp | Install dependencies
         working-directory: fvm_mcp
-        run: dart pub get
+        run: dart pub get --enforce-lockfile
 
       - name: fvm_mcp | Format check
         working-directory: fvm_mcp
@@ -46,7 +46,7 @@ jobs:
 
       - name: fvm_mcp | Analyze
         working-directory: fvm_mcp
-        run: dart analyze
+        run: dart analyze --fatal-infos
 
       - name: fvm_mcp | Tests
         working-directory: fvm_mcp
@@ -129,7 +129,7 @@ jobs:
 
       - name: fvm_mcp | Install dependencies
         working-directory: fvm_mcp
-        run: dart pub get
+        run: dart pub get --enforce-lockfile
 
       - name: fvm_mcp | Compile executable
         working-directory: fvm_mcp

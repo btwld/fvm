@@ -1,11 +1,51 @@
 {
   "base_url": "https://storage.googleapis.com/flutter_infra_release/releases",
   "current_release": {
-    "beta": "8f89a71e053b014bf8b7c19d19a4de35ea10ddbd",
+    "beta": "4c0747575830a9ba9c3355977ccb53fabe6a6657",
     "dev": "13a2fb10b838971ce211230f8ffdd094c14af02c",
-    "stable": "ae9b586f34a8443573f82ef57c3bf914a908cbf7"
+    "stable": "493b58a7f990b9f69491a0116208c713946ece77"
   },
   "releases": [
+    {
+      "hash": "4c0747575830a9ba9c3355977ccb53fabe6a6657",
+      "channel": "beta",
+      "version": "3.52.0-0.1.pre",
+      "dart_sdk_version": "3.15.0 (build 3.15.0-235.1.beta)",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-12T01:03:56.582665Z",
+      "archive": "beta/windows/flutter_windows_3.52.0-0.1.pre-beta.zip",
+      "sha256": "b94c9bc0729aca64de92271b765ac32cf3341c0ee4d14078a5fe7669987ffbf5"
+    },
+    {
+      "hash": "493b58a7f990b9f69491a0116208c713946ece77",
+      "channel": "stable",
+      "version": "3.50.3",
+      "dart_sdk_version": "3.14.3",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-10T23:39:32.238176Z",
+      "archive": "stable/windows/flutter_windows_3.50.3-stable.zip",
+      "sha256": "83e0f5179acbef95a2f01db609753820296834fb7b4e15907a425726fb9963b3"
+    },
+    {
+      "hash": "7ba05ddf9b7af365a5d690bd7c42718d74a17a75",
+      "channel": "stable",
+      "version": "3.50.2",
+      "dart_sdk_version": "3.14.2",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-04T23:52:52.868365Z",
+      "archive": "stable/windows/flutter_windows_3.50.2-stable.zip",
+      "sha256": "66e36808bef44e7eea605e13cb18e809ff6529d4fbda8bb330a0a1e6603775e8"
+    },
+    {
+      "hash": "45805c891c14ffae3c43197b92a43e589014a460",
+      "channel": "beta",
+      "version": "3.51.0-0.3.pre",
+      "dart_sdk_version": "3.15.0 (build 3.15.0-118.1.beta)",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-02T23:11:44.177248Z",
+      "archive": "beta/windows/flutter_windows_3.51.0-0.3.pre-beta.zip",
+      "sha256": "996c81acf6beb0af6df36ea416a45da0693d26fefd96c422aa4855a97925bb27"
+    },
     {
       "hash": "ae9b586f34a8443573f82ef57c3bf914a908cbf7",
       "channel": "stable",

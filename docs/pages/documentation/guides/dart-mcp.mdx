@@ -18,6 +18,11 @@ your project.
 When that happens, the server analyzes and runs against the wrong SDK, so its
 results won't match what `fvm flutter` reports.
 
+To inspect SDKs, project pins or cleanup candidates from an agent, use the
+[FVM MCP server or Dart library](https://github.com/btwld/fvm/tree/main/fvm_mcp).
+Start the FVM server with `--read-only` for queries. Full access lets the
+client install SDKs, change pins and execute arbitrary commands.
+
 ## Point the server at the FVM-pinned SDK
 
 `fvm use` creates a `.fvm/flutter_sdk` symlink that always points to the SDK

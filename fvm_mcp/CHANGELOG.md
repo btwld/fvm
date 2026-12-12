@@ -5,6 +5,14 @@ All notable changes to `fvm_mcp` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- Upgraded `dart_mcp` to 0.5.2 and added strict package analysis and a CI compilation check.
+- Added the public `FvmTools` Dart library, a read-only server option and a cleanup preview for FVM 4.3.0 and newer.
+- Fixed synchronous validation failures that prevented the server from compiling. Invalid versions and conflicting options are rejected before running a command.
+- Limited context and project responses to avoid disclosing environment variables, private remotes and dependency URLs. Project pubspec output now contains only the name, version and environment constraints.
+- Bounded version detection and process shutdown, closed unused stdin, and improved Windows launcher handling. Error messages no longer append full command arguments or internal stack traces.
+
 ## 0.0.1-alpha.1 - 2026-02-13
 
 ### Added

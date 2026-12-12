@@ -109,7 +109,7 @@ jobs:
 
       - name: fvm_mcp | Install dependencies
         working-directory: fvm_mcp
-        run: dart pub get
+        run: dart pub get --enforce-lockfile
 
       - uses: invertase/github-action-dart-analyzer@v1
         with:
@@ -129,7 +129,11 @@ jobs:
 
       - name: fvm_mcp | Analyze
         working-directory: fvm_mcp
-        run: dart analyze
+        run: dart analyze --fatal-infos
+
+      - name: fvm_mcp | Compile executable
+        working-directory: fvm_mcp
+        run: dart compile exe bin/fvm_mcp.dart -o "$RUNNER_TEMP/fvm_mcp"
 
       - name: fvm_mcp | Tests
         working-directory: fvm_mcp
@@ -183,7 +187,7 @@ jobs:
 
       - name: fvm_mcp | Install dependencies
         working-directory: fvm_mcp
-        run: dart pub get
+        run: dart pub get --enforce-lockfile
         shell: bash
 
       - name: Tests
@@ -191,7 +195,7 @@ jobs:
 
       - name: fvm_mcp | Analyze
         working-directory: fvm_mcp
-        run: dart analyze
+        run: dart analyze --fatal-infos
         shell: bash
 
       - name: fvm_mcp | Tests

@@ -4,6 +4,50 @@ import 'dart:io';
 
 /// Fake FVM CLI used in tests to exercise [ProcessRunner].
 Future<void> main(List<String> args) async {
+  if (args.firstOrNull == '--version') {
+    stdout.writeln(
+      File('${Platform.resolvedExecutable}.version').readAsStringSync(),
+    );
+    return;
+  }
+  if (args case ['api', 'project', ...]) {
+    stdout.write(
+      jsonEncode({
+        'project': {
+          'name': 'sample',
+          'path': args
+              .where((arg) => arg.startsWith('--path='))
+              .firstOrNull
+              ?.substring(7),
+          'config': {
+            'flutter': 'stable',
+            'flutterUrl': 'https://private@host',
+            'cachePath': 'https://private/path',
+          },
+          'pubspec': jsonEncode({
+            'name': 'sample',
+            'dependencies': {'a': 'private'},
+          }),
+        },
+      }),
+    );
+    return;
+  }
+  if (args.firstOrNull == 'api' && args.elementAtOrNull(1) != 'context' ||
+      args.firstOrNull == '--fvm-skip-input' &&
+          const {
+            'use',
+            'remove',
+            'install',
+            'global',
+            'exec',
+            'flutter',
+            'dart',
+            'spawn',
+          }.contains(args.elementAtOrNull(1))) {
+    stdout.write(jsonEncode({'argv': args, 'cwd': Directory.current.path}));
+    return;
+  }
   final hadSkipInput = args.isNotEmpty && args.first == '--fvm-skip-input';
   if (hadSkipInput) args = args.skip(1).toList();
   if (args.isEmpty) {
@@ -15,6 +59,37 @@ Future<void> main(List<String> args) async {
   final rest = args.skip(1).toList();
 
   switch (mode) {
+    case 'api':
+      if (rest.contains('invalid')) stdout.add([0xff]);
+      stdout.write(
+        jsonEncode({
+          'context': {
+            'environment': 'private-stdout',
+            'fvmVersion': '4.3.2',
+            'workingDirectory': '/project',
+            'isCI': true,
+            'unknown': 'private-extra',
+            'gitCache': {'nested': 'private-type'},
+            'config': {'url': 'private-raw'},
+            'flutterUrl': 'https://private@host',
+            'gitCachePath': 'https://private@host/path',
+          },
+        }),
+      );
+      stderr.write('private-stderr');
+      await Future.wait([stdout.flush(), stderr.flush()]);
+      if (rest.contains('slow')) {
+        await Future<void>.delayed(const Duration(seconds: 5));
+      }
+      exitCode = rest.contains('fail') ? 1 : 0;
+    case 'read_stdin':
+      await stdin.drain<void>();
+      stdout.write('EOF');
+    case 'two_streams':
+      stdout.writeln('notice');
+      stderr.writeln('4.3.2');
+    case 'bad_utf8':
+      stdout.add([...utf8.encode('before'), 0xff, ...utf8.encode('after')]);
     case 'echo':
       stdout.write(rest.join(' '));
       exit(0);

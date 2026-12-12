@@ -1,17 +1,20 @@
 name: fvm_mcp
-description: MCP server exposing FVM (Flutter Version Management) as tools
+description: Use Flutter Version Manager from Dart agents or expose its tools over MCP stdio.
 version: 0.0.1-alpha.1
 repository: https://github.com/btwld/fvm/tree/main/fvm_mcp
 
 environment:
   sdk: ">=3.9.0 <4.0.0"
 
+executables:
+  fvm_mcp: fvm_mcp
+
 dependencies:
-  dart_mcp: ^0.3.3
-  process: ^5.0.5
-  pub_semver: ^2.2.0
-  stream_channel: ^2.1.2
+  dart_mcp: ^0.5.2
+  process: ^5.0.6
+  pub_semver: ^2.2.1
+  stream_channel: ^2.1.4
 
 dev_dependencies:
-  lints: ^3.0.0
+  lints: ^6.1.0
   test: ^1.25.0

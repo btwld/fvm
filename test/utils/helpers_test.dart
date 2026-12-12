@@ -32,27 +32,18 @@ void main() {
     expect(envVars, isNot(newEnvVar));
   });
 
-  test('Assigns version weights', () async {
+  test('Assigns version weights', () {
     expect('500.0.0', assignVersionWeight('2da03e5'));
     expect('500.0.0', assignVersionWeight('ce18d702e9'));
     expect(
       '500.0.0',
       assignVersionWeight('ce18d702e90d3dff9fee53d61a770c94f14f2811'),
     );
+    expect('400.0.0', assignVersionWeight('main'));
     expect('400.0.0', assignVersionWeight('master'));
     expect('300.0.0', assignVersionWeight('stable'));
     expect('200.0.0', assignVersionWeight('beta'));
     expect('100.0.0', assignVersionWeight('dev'));
-  });
-
-  test('Assigns main channel the same weight as master', () async {
-    // `main` is a valid Flutter channel (see kFlutterChannels) and is treated
-    // as a mainline channel alongside `master` (see FlutterVersion.isMain), so
-    // it must get the same comparison weight. Otherwise it falls through to
-    // Version.parse('main'), which fails and ranks `main` as invalid (0.0.0),
-    // below every real channel.
-    expect(assignVersionWeight('main'), '400.0.0');
-    expect(assignVersionWeight('main'), assignVersionWeight('master'));
   });
 
   group('isValidGitUrl', () {

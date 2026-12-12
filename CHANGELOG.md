@@ -1,3 +1,9 @@
+## Unreleased
+
+* fix: `fvm install` and `fvm use` now exit with status 65 if Flutter reports a setup failure. A mistyped command such as `fvm fluter --version` exits with status 64. Disabling VS Code updates suppresses the editor warning (#1077)
+* fix: rank the Flutter `main` channel alongside `master` when sorting SDKs and selecting the Dart launcher (#1093)
+* fix: show channel upgrades in `fvm list` only when a newer Flutter version is available (#1098, #1102)
+
 ## 4.3.2
 
 * fix: preserve live command input/output, exit status, and Ctrl+C cleanup when falling back to the system PATH without a project or global SDK selection (#1080)

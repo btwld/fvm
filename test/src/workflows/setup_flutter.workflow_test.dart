@@ -30,9 +30,6 @@ class FailingSetupFlutterService extends FlutterService {
 
 void main() {
   test('fails when Flutter SDK setup exits with an error', () async {
-    final tempDirs = TempDirectoryTracker();
-    addTearDown(tempDirs.cleanUp);
-
     final context = TestFactory.context(
       generators: {
         FlutterService: (context) => FailingSetupFlutterService(context),
@@ -40,7 +37,7 @@ void main() {
     );
     final version = CacheFlutterVersion.fromVersion(
       FlutterVersion.parse('3.10.0'),
-      directory: tempDirs.create().path,
+      directory: createTempDir().path,
     );
 
     await expectLater(

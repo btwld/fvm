@@ -43,8 +43,8 @@ String assignVersionWeight(String version) {
     }
   }
 
-  if (version.contains('v')) {
-    version = version.replaceFirst('v', '');
+  if (version.startsWith('v')) {
+    version = version.substring(1);
   }
 
   bool isCustom = version.contains('custom_');

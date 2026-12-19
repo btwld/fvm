@@ -14,12 +14,13 @@ class ProcessService extends ContextualService {
   /// of them (linked-worktree hooks export an absolute `GIT_DIR`), so
   /// inheriting them would redirect FVM's git commands away from the
   /// directory they run in. Transport and authentication variables such
-  /// as `GIT_SSH_COMMAND` and `GIT_ASKPASS` are preserved.
+  /// as `GIT_SSH_COMMAND` and `GIT_ASKPASS` are preserved, and so are the
+  /// configuration variables (`GIT_CONFIG`, `GIT_CONFIG_PARAMETERS` and
+  /// `GIT_CONFIG_COUNT` with its `GIT_CONFIG_KEY_<n>`/`GIT_CONFIG_VALUE_<n>`
+  /// pairs): they carry config such as an `insteadOf` rewrite injected by
+  /// CI for private dependencies, and do not bind git to a repository.
   static const _gitRepositoryScopedEnvVars = {
     'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-    'GIT_CONFIG',
-    'GIT_CONFIG_PARAMETERS',
-    'GIT_CONFIG_COUNT',
     'GIT_OBJECT_DIRECTORY',
     'GIT_DIR',
     'GIT_WORK_TREE',

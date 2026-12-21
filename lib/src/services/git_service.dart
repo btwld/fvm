@@ -5,7 +5,6 @@ import 'dart:math';
 import 'package:git/git.dart';
 import 'package:path/path.dart' as path;
 
-import '../models/cache_flutter_version_model.dart';
 import '../models/flutter_version_model.dart';
 import '../models/git_reference_model.dart';
 import '../utils/exceptions.dart';
@@ -863,11 +862,13 @@ class GitService extends ContextualService {
   }
 
   Future<void> _dissociateVersionFromGitCache(
-    CacheFlutterVersion version,
-    String cachePath,
-  ) async {
+    Directory sdk,
+    String cachePath, {
+    required bool recovery,
+  }) async {
+    final name = path.relative(sdk.path, from: context.versionsCachePath);
     final alternatesFile = File(
-      path.join(version.directory, '.git', 'objects', 'info', 'alternates'),
+      path.join(sdk.path, '.git', 'objects', 'info', 'alternates'),
     );
     List<int>? restoreBytes;
     try {
@@ -910,35 +911,39 @@ class GitService extends ContextualService {
 
       if (!hasFvmOwnedAlternate) return;
 
-      await verifyWorkingTreeRoot(version.directory);
+      if (recovery || !get<CacheService>().looksLikeFlutterSdk(sdk)) {
+        throw const AppException(
+            'A recovery copy or incomplete checkout still needs the Git cache.');
+      }
+      await verifyWorkingTreeRoot(sdk.path);
       await get<ProcessService>().run(
         'git',
         args: ['repack', '-a'],
-        workingDirectory: version.directory,
+        workingDirectory: sdk.path,
       );
 
       // Nothing needs restoring if the read or repack failed.
       restoreBytes = original;
       _writeAlternateLines(alternatesFile, retainedLines);
 
-      await _validateGitCache(Directory(version.directory));
+      await _validateGitCache(sdk);
 
-      logger.info('Dissociated ${version.name} from local git cache.');
+      logger.info('Dissociated $name from local git cache.');
     } catch (error, stackTrace) {
       if (restoreBytes != null) {
         try {
           alternatesFile.writeAsBytesSync(restoreBytes);
         } catch (restoreError) {
           logger.warn(
-            'Unable to restore alternates for ${version.name}: $restoreError',
+            'Unable to restore alternates for $name: $restoreError',
           );
         }
       }
       Error.throwWithStackTrace(
         GitCacheDependentSdkRemovalException(
-          'Unable to detach Flutter SDK ${version.nameWithAlias} from the '
+          'Unable to detach Flutter SDK $name from the '
           'local git cache. Kept both the SDK and the cache. '
-          'Check ${version.directory} before retrying. Error: $error',
+          'Check ${sdk.path} before retrying. Error: $error',
         ),
         stackTrace,
       );
@@ -946,12 +951,49 @@ class GitService extends ContextualService {
   }
 
   Future<void> _dissociateInstalledSdksFromGitCache() async {
-    final versions = await get<CacheService>().getAllVersions();
-    if (versions.isEmpty) return;
-
+    // The public SDK list deliberately hides recovery copies and damaged
+    // installations. Inspect Git metadata in cache slots and fork slots
+    // directly, without descending into SDK contents or following aliases.
+    final root = Directory(context.versionsCachePath);
     final cachePath = _resolvedCachePath();
-    for (final version in versions) {
-      await _dissociateVersionFromGitCache(version, cachePath);
+    Future<void> inspect(Directory parent,
+        {bool fork = false, bool recovery = false}) async {
+      for (final slot
+          in parent.listSync(followLinks: false).whereType<Directory>()) {
+        if (!recovery &&
+            path.basename(slot.path).startsWith('.fvm-recovery-')) {
+          await inspect(slot, recovery: true);
+          continue;
+        }
+        final gitDir = path.join(slot.path, '.git');
+        final type = FileSystemEntity.typeSync(gitDir, followLinks: false);
+        if (type == FileSystemEntityType.notFound && !fork && !recovery) {
+          await inspect(slot, fork: true);
+          continue;
+        }
+        if (type != FileSystemEntityType.directory &&
+            type != FileSystemEntityType.notFound) {
+          throw FileSystemException(
+              'Cannot inspect redirected Git metadata', gitDir);
+        }
+        await _dissociateVersionFromGitCache(slot, cachePath,
+            recovery: recovery);
+      }
+    }
+
+    try {
+      if (Link(root.path).existsSync()) {
+        throw FileSystemException('Linked versions directory', root.path);
+      }
+      try {
+        await inspect(root);
+      } on PathNotFoundException catch (error) {
+        if (!path.equals(error.path ?? '', root.path)) rethrow;
+      }
+    } on FileSystemException catch (error) {
+      throw GitCacheDependentSdkRemovalException(
+        'Unable to check SDK dependencies. Kept the Git cache. $error',
+      );
     }
   }
 

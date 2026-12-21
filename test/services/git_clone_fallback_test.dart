@@ -241,6 +241,33 @@ void main() {
         );
       }
 
+      for (final slot in [
+        'broken',
+        '.fvm-recovery-old/beta',
+        'fork/.fvm-recovery-old/beta'
+      ]) {
+        test('protects an unlisted borrower in $slot', () async {
+          final target = p.join(context.versionsCachePath, slot);
+          Directory(target).parent.createSync(recursive: true);
+          final moved = sdk.renameSync(target);
+          if (slot == 'broken') {
+            File(p.join(moved.path, 'version')).deleteSync();
+          }
+          final alternate =
+              File(p.join(target, '.git', 'objects', 'info', 'alternates'));
+          await expectLater(
+            slot == 'broken'
+                ? gitService.removeLocalMirror()
+                : gitService.updateLocalMirror(),
+            throwsA(isA<GitCacheDependentSdkRemovalException>()),
+          );
+          expect(alternate.readAsStringSync(), original);
+          expect(await _gitRefs(context.gitCachePath), refs);
+          await runGitCommand(['cat-file', '-e', 'HEAD'],
+              workingDirectory: target);
+        });
+      }
+
       test('does not mistake a parent repository for the SDK', () async {
         await runGitCommand(['init', sdk.parent.path]);
         File(p.join(sdk.path, '.git', 'HEAD')).deleteSync();

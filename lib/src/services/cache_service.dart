@@ -87,7 +87,7 @@ class CacheService extends ContextualService {
   ///
   /// A `version` file or the combination of `.git` + `bin/flutter` indicates
   /// this is a cloned Flutter SDK rather than a fork parent directory.
-  bool _looksLikeFlutterSdk(Directory dir) {
+  bool looksLikeFlutterSdk(Directory dir) {
     final hasVersionFile = File(path.join(dir.path, 'version')).existsSync();
     if (hasVersionFile) return true;
 
@@ -115,7 +115,7 @@ class CacheService extends ContextualService {
     final cacheVersions = <CacheFlutterVersion>[];
 
     Future<void> processDirectory(Directory dir, {String? forkName}) async {
-      if (_looksLikeFlutterSdk(dir)) {
+      if (looksLikeFlutterSdk(dir)) {
         try {
           final name = _relativeVersionNameFromCachePath(dir.path);
           if (name == null) return;

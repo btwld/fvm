@@ -8,6 +8,7 @@ import 'package:fvm/src/services/cleanup_service.dart';
 import 'package:fvm/src/services/git_service.dart';
 import 'package:fvm/src/services/logger_service.dart';
 import 'package:fvm/src/services/project_registry_service.dart';
+import 'package:fvm/src/utils/context.dart';
 import 'package:io/io.dart';
 import 'package:test/test.dart';
 
@@ -254,6 +255,40 @@ void main() {
       expect(context.get<CacheService>().getVersion(copied), isNotNull);
       expect(context.get<CacheService>().getVersion(unrelated), isNotNull);
       expect(context.get<CacheService>().getVersion(stable), isNull);
+    });
+
+    test('checks tag-only history against the local mirror', () async {
+      final root = createTempDir('tag_mirror');
+      final context = FvmContext.create(
+          isTest: true,
+          workingDirectoryOverride: root.path,
+          configOverrides: AppConfig(
+              cachePath: root.path,
+              useGitCache: true,
+              gitCachePath: '${root.path}/mirror.git'));
+      final sdk = FakeFlutterSdkFixture.install(
+          context, FlutterVersion.parse('stable'));
+      await _trackedSdk(sdk.directory, context.flutterUrl);
+      Future<void> git(List<String> args) async {
+        await runGitCommand(args, workingDirectory: sdk.directory);
+      }
+
+      await git(['checkout', '--detach']);
+      File('${sdk.directory}/release').writeAsStringSync('release');
+      await _commit(sdk.directory);
+      await git(['tag', 'release']);
+      await git(['checkout', '--detach', 'HEAD~1']);
+      final cleanup = context.get<CleanupService>();
+      expect((await cleanup.plan()).removable, isEmpty);
+      final mirror = context.gitCachePath;
+      await git(['clone', '--bare', sdk.directory, mirror]);
+      expect((await cleanup.plan()).removable, isEmpty);
+      await runGitCommand(['remote', 'set-url', 'origin', context.flutterUrl],
+          workingDirectory: mirror);
+      expect((await cleanup.plan()).removable, contains('stable'));
+      await runGitCommand(['tag', '-d', 'release'], workingDirectory: mirror);
+      expect(await cleanup.removeIfUnused('stable'), isFalse);
+      expect(Directory(sdk.directory).existsSync(), isTrue);
     });
 
     for (final kind in ['edit', 'untracked', 'commit', 'stash']) {

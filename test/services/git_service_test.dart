@@ -427,6 +427,73 @@ void main() {
       expect(await _gitRefs(checkout), refs);
     });
 
+    for (final kind in ['legacy', 'bare']) {
+      test('preserves a $kind cache with a linked worktree', () async {
+        final cache = p.join(tempDir.path, 'cache.git');
+        final linked = p.join(tempDir.path, 'linked');
+        await runGitCommand([
+          'clone',
+          if (kind == 'bare') '--bare',
+          remoteDir.path,
+          cache,
+        ]);
+        await runGitCommand(
+          ['worktree', 'add', '--detach', linked, 'HEAD'],
+          workingDirectory: cache,
+        );
+        final git = serviceFor(cache);
+        final refs = await _gitRefs(cache);
+        final head = await runGitCommand(
+          ['rev-parse', 'HEAD'],
+          workingDirectory: linked,
+        );
+
+        await git.ensureBareCacheIfPresent();
+        await expectLater(
+            git.updateLocalMirror(), throwsA(isA<AppException>()));
+        await expectLater(
+            git.removeLocalMirror(), throwsA(isA<AppException>()));
+        await expectLater(
+          git.withPreparedGitCacheForClone(
+              () async => fail('unexpected clone')),
+          throwsA(isA<AppException>()),
+        );
+        expect(await _gitRefs(cache), refs);
+        final after = await runGitCommand(
+          ['rev-parse', 'HEAD'],
+          workingDirectory: linked,
+        );
+        expect(after.stdout, head.stdout);
+      });
+    }
+
+    test('rechecks for worktrees registered while inspecting installed SDKs',
+        () async {
+      final cache = p.join(tempDir.path, 'cache.git');
+      await runGitCommand(['clone', '--bare', remoteDir.path, cache]);
+      final registration =
+          File(p.join(cache, 'worktrees', 'offline', 'gitdir'));
+      final git = GitService(FvmContext.create(
+        isTest: true,
+        configOverrides: AppConfig(
+          cachePath: p.join(tempDir.path, '.fvm'),
+          gitCachePath: cache,
+          flutterUrl: remoteDir.path,
+          useGitCache: true,
+        ),
+        generatorsOverride: {
+          CacheService: (ctx) {
+            registration
+              ..createSync(recursive: true)
+              ..writeAsStringSync('offline/.git');
+            return CacheService(ctx);
+          },
+        },
+      ));
+      await expectLater(git.removeLocalMirror(), throwsA(isA<AppException>()));
+      expect(registration.readAsStringSync(), 'offline/.git');
+    });
+
     for (final change in [
       'staged',
       'unstaged',
@@ -477,14 +544,19 @@ void main() {
       });
     }
 
-    test('keeps similarly named sibling directories during cache creation',
+    test('keeps stale backups and similarly named directories during migration',
         () async {
       final cache = p.join(tempDir.path, 'cache.git');
+      await runGitCommand(['clone', remoteDir.path, cache]);
       final marker = File(p.join('$cache.tmp.1234', 'recovery'))
         ..createSync(recursive: true)
         ..writeAsStringSync('keep');
+      final backup = File(p.join('$cache.backup.1234', 'previous', 'recovery'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('keep too');
       await serviceFor(cache).updateLocalMirror();
       expect(marker.readAsStringSync(), 'keep');
+      expect(backup.readAsStringSync(), 'keep too');
       await _expectHeadsTagsOnlyCache(cache);
     });
 

@@ -361,7 +361,8 @@ class GitService extends ContextualService {
     // managed independently of its parent working tree.
     if (bare) {
       return resolvedGitDir == resolvedCacheDir &&
-          await _matchesCacheOrigin(absoluteGitDir);
+          await _matchesCacheOrigin(absoluteGitDir) &&
+          !_hasWorktrees(absoluteGitDir);
     }
 
     // Legacy clone: the git dir must be a real `.git` directory directly
@@ -391,9 +392,25 @@ class GitService extends ContextualService {
 
       return resolvedTopLevel == resolvedCacheDir &&
           await _matchesCacheOrigin(absoluteGitDir) &&
-          await _canMigrateCheckout(gitCacheDir);
+          await _canMigrateCheckout(gitCacheDir) &&
+          !_hasWorktrees(absoluteGitDir);
     } on ProcessException {
       return false;
+    }
+  }
+
+  /// Replacing a repository also discards the Git metadata for its linked
+  /// worktrees. Keep even stale registrations, e.g. on an unmounted drive.
+  bool _hasWorktrees(String gitDir) {
+    final registrations = Directory(path.join(gitDir, 'worktrees'));
+    final type =
+        FileSystemEntity.typeSync(registrations.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return false;
+    if (type != FileSystemEntityType.directory) return true;
+    try {
+      return registrations.listSync(followLinks: false).isNotEmpty;
+    } on FileSystemException {
+      return true;
     }
   }
 
@@ -1082,15 +1099,20 @@ class GitService extends ContextualService {
     await _deleteDirectoryWithRetry(backupRoot, requireSuccess: false);
   }
 
+  Future<void> _prepareForCacheRemoval(Directory cache) async {
+    if (!await _hasManagedCache(cache)) return;
+    await _dissociateInstalledSdksFromGitCache();
+    // Repacking can take time. Git worktree operations do not hold FVM's lock.
+    await _hasManagedCache(cache);
+  }
+
   Future<void> _replaceGitCacheWith({
     required String targetPath,
     required Directory replacementDir,
   }) async {
     try {
       // Recheck the target after the potentially long fetch.
-      if (await _hasManagedCache(Directory(targetPath))) {
-        await _dissociateInstalledSdksFromGitCache();
-      }
+      await _prepareForCacheRemoval(Directory(targetPath));
 
       await _atomicDirectorySwap(
         targetPath: targetPath,
@@ -1197,9 +1219,7 @@ class GitService extends ContextualService {
   }) {
     return _withGitCacheLock(() async {
       final cacheDir = Directory(context.gitCachePath);
-      if (await _hasManagedCache(cacheDir)) {
-        await _dissociateInstalledSdksFromGitCache();
-      }
+      await _prepareForCacheRemoval(cacheDir);
 
       return deleteDirectoryWithRetry(
         cacheDir,

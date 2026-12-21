@@ -59,6 +59,13 @@ void main() {
         configOverrides: context.config.copyWith(useGitCache: false),
       );
       await EnsureCacheWorkflow(disabled).call(version);
+      final installed = await EnsureCacheWorkflow(disabled).call(
+        FlutterVersion.parse('master'),
+        shouldInstall: true,
+      );
+      expect(
+          Directory(p.join(installed.directory, '.git')).existsSync(), isTrue);
+      expect(File('${context.gitCachePath}.lock').existsSync(), isFalse);
       expect(await isBareGitRepository(context.gitCachePath), isFalse);
 
       await EnsureCacheWorkflow(context).call(version);

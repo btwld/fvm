@@ -1183,6 +1183,75 @@ class GitService extends ContextualService {
     return references.any((reference) => reference.name == version);
   }
 
+  /// Only repair or clean up an SDK in its own cache slot with a matching
+  /// local origin. Neither a version file nor a directory name proves ownership.
+  Future<bool> isManagedSdk(CacheFlutterVersion version) async {
+    if (version.isCustom) {
+      return false;
+    }
+
+    try {
+      final slot = get<CacheService>().getVersionCacheDir(version);
+      final gitDir = path.join(slot.path, '.git');
+      if (!path.equals(slot.path, version.directory) ||
+          !path.isWithin(context.versionsCachePath, slot.path)) {
+        return false;
+      }
+      for (final dir in [
+        context.versionsCachePath,
+        slot.parent.path,
+        slot.path,
+        gitDir,
+      ]) {
+        if (FileSystemEntity.typeSync(dir, followLinks: false) !=
+            FileSystemEntityType.directory) {
+          return false;
+        }
+      }
+      // Moving a primary checkout breaks any attached worktrees.
+      for (final name in ['worktrees', 'commondir']) {
+        if (FileSystemEntity.typeSync(path.join(gitDir, name),
+                followLinks: false) !=
+            FileSystemEntityType.notFound) {
+          return false;
+        }
+      }
+      if (FileSystemEntity.typeSync(path.join(gitDir, 'config'),
+              followLinks: false) !=
+          FileSystemEntityType.file) {
+        return false;
+      }
+      final expected = version.fromFork
+          ? context.getForkUrl(version.fork!)
+          : context.flutterUrl;
+      final result = await get<ProcessService>().run(
+        'git',
+        args: ['rev-parse', '--show-toplevel'],
+        workingDirectory: slot.path,
+      );
+      if (!FileSystemEntity.identicalSync(
+          (result.stdout as String).trimRight(), slot.path)) {
+        return false;
+      }
+      final origin = await get<ProcessService>().run(
+        'git',
+        args: [
+          'config',
+          '--local',
+          '--no-includes',
+          '--null',
+          '--get-all',
+          'remote.origin.url',
+        ],
+        workingDirectory: slot.path,
+      );
+
+      return expected.isNotEmpty && origin.stdout == '$expected\x00';
+    } on Exception {
+      return false;
+    }
+  }
+
   /// Verifies [path] is the root of a git working tree.
   ///
   /// Replaces the validation `GitDir.fromExisting` performed for the call

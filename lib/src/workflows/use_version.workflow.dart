@@ -40,21 +40,28 @@ class UseVersionWorkflow extends Workflow {
       force: force,
     );
 
-    get<ProjectRegistryService>().track(updatedProject);
+    try {
+      get<ProjectRegistryService>().track(updatedProject);
 
-    get<SetupGitIgnoreWorkflow>()(project);
+      get<SetupGitIgnoreWorkflow>()(project);
 
-    if (!skipPubGet) {
-      await get<ResolveProjectDependenciesWorkflow>()(
-        updatedProject,
-        version,
-        force: force,
-      );
+      if (!skipPubGet) {
+        await get<ResolveProjectDependenciesWorkflow>()(
+          updatedProject,
+          version,
+          force: force,
+        );
+      }
+
+      await get<UpdateVsCodeSettingsWorkflow>()(updatedProject);
+
+      await get<UpdateMelosSettingsWorkflow>()(updatedProject);
+    } on Exception {
+      logger.warn(
+          'Project SDK references were saved for ${version.nameWithAlias}. '
+          'A subsequent project update failed.');
+      rethrow;
     }
-
-    await get<UpdateVsCodeSettingsWorkflow>()(updatedProject);
-
-    await get<UpdateMelosSettingsWorkflow>()(updatedProject);
 
     final versionLabel = cyan.wrap(version.printFriendlyName);
     // Different message if configured environment

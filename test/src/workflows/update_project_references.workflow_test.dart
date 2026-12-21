@@ -443,6 +443,37 @@ void main() {
         });
       }
 
+      test('a stale switch cannot discard a newer pin or flavor', () async {
+        final next = await workflow(project, createCacheVersion('stable'),
+            flavor: 'prod');
+        final saved = File(next.configPath).readAsStringSync();
+        final target = sdk.targetSync();
+        await expectLater(
+            workflow(project, createCacheVersion('beta'), force: true),
+            throwsA(isA<AppDetailedException>()));
+        expect(File(next.configPath).readAsStringSync(), saved);
+        expect(sdk.targetSync(), target);
+        expect(Link(next.localVersionSymlinkPath).targetSync(), target);
+      });
+
+      test('preserves a newer edit during a failed switch', () async {
+        final context = TestFactory.context(
+          privilegedAccess: true,
+          generators: {ProjectService: (c) => _ConcurrentEdit(c)},
+        );
+        final oldLegacy = File(project.legacyConfigPath).readAsBytesSync();
+        final oldTarget = sdk.targetSync();
+        await expectLater(
+          UpdateProjectReferencesWorkflow(context)(
+              project, createCacheVersion('stable')),
+          throwsA(isA<AppDetailedException>()),
+        );
+        expect(
+            File(project.configPath).readAsStringSync(), '{"flutter":"beta"}');
+        expect(File(project.legacyConfigPath).readAsBytesSync(), oldLegacy);
+        expect(sdk.targetSync(), oldTarget);
+      });
+
       test('a late link failure restores both configs, metadata and SDK',
           () async {
         final original = {
@@ -740,3 +771,20 @@ void main() {
 }
 
 class MockCacheFlutterVersion extends Mock implements CacheFlutterVersion {}
+
+class _ConcurrentEdit extends ProjectService {
+  const _ConcurrentEdit(super.context);
+
+  @override
+  Project update(
+    Project project, {
+    Map<String, String>? flavors,
+    String? flutterSdkVersion,
+    bool? updateVscodeSettings,
+  }) {
+    super.update(project,
+        flavors: flavors, flutterSdkVersion: flutterSdkVersion);
+    File(project.configPath).writeAsStringSync('{"flutter":"beta"}');
+    throw const FileSystemException('Simulated late write failure');
+  }
+}

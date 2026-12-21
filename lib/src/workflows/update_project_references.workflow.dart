@@ -75,6 +75,9 @@ class UpdateProjectReferencesWorkflow extends Workflow {
       files[file] = file.existsSync() ? file.readAsBytesSync() : null;
     }
     final links = <String, String?>{};
+    final sdk = Link(p.join(project.localFvmPath, flutterSdkLink));
+    _checkType(sdk.path, FileSystemEntityType.link);
+    links[sdk.path] = sdk.existsSync() ? sdk.targetSync() : null;
     if (context.privilegedAccess) {
       final next = project.copyWith(
         config: ProjectConfig(flutter: version.nameWithAlias),
@@ -82,24 +85,34 @@ class UpdateProjectReferencesWorkflow extends Workflow {
       _checkType(
           project.localVersionsCachePath, FileSystemEntityType.directory);
       _checkVersionLink(next);
-      final sdk = Link(p.join(project.localFvmPath, flutterSdkLink));
-      _checkType(sdk.path, FileSystemEntityType.link);
-      for (final link in [sdk, Link(next.localVersionSymlinkPath)]) {
-        links[link.path] = link.existsSync() ? link.targetSync() : null;
-      }
+      final link = Link(next.localVersionSymlinkPath);
+      links[link.path] = link.existsSync() ? link.targetSync() : null;
     }
     return (files: files, links: links);
   }
 
   /// Restore each destination independently so a permission failure on one
   /// cannot prevent recovery of the others. Keep the original exception.
-  void _restore(_References snapshot) {
+  void _restore(_References snapshot, Project project,
+      Map<String, String> intended, String sdkPath) {
+    try {
+      _checkType(project.localFvmPath, FileSystemEntityType.directory);
+    } on AppException catch (error) {
+      logger.warn('Cannot restore project references: $error');
+      return;
+    }
     snapshot.files.forEach((file, bytes) {
       try {
         _checkType(file.path, FileSystemEntityType.file);
+        // An editor may have saved a newer version while the switch failed.
+        // Only undo bytes this invocation intended to write.
+        if (!file.existsSync() ||
+            file.readAsStringSync() != intended[file.path]) {
+          return;
+        }
         if (bytes != null) {
           file.writeAsBytesSync(bytes);
-        } else if (file.existsSync()) {
+        } else {
           file.deleteSync();
         }
       } on Exception catch (error) {
@@ -109,7 +122,13 @@ class UpdateProjectReferencesWorkflow extends Workflow {
     snapshot.links.forEach((path, target) {
       final link = Link(path);
       try {
+        if (p.isWithin(project.localVersionsCachePath, path)) {
+          _checkType(
+              project.localVersionsCachePath, FileSystemEntityType.directory);
+          _checkVersionLink(project);
+        }
         _checkType(link.path, FileSystemEntityType.link);
+        if (link.existsSync() && link.targetSync() != sdkPath) return;
         if (target != null) {
           link.createLink(target);
         } else if (link.existsSync()) {
@@ -138,6 +157,11 @@ class UpdateProjectReferencesWorkflow extends Workflow {
     }
   }
 
+  String _versionContents(CacheFlutterVersion version) {
+    final value = version.flutterSdkVersion?.trim();
+    return value == null || value.isEmpty ? version.nameWithAlias : value;
+  }
+
   void _updateLocalSdkReference(Project project, CacheFlutterVersion version) {
     _withFsError('Failed to create local FVM path', () {
       // Only create the directory if it doesn't exist
@@ -150,13 +174,7 @@ class UpdateProjectReferencesWorkflow extends Workflow {
     final sdkReleaseFile = p.join(project.localFvmPath, releaseFile);
 
     _withFsError('Failed to write to version file', () {
-      final flutterSdkVersion = version.flutterSdkVersion?.trim();
-      final versionFileContents =
-          (flutterSdkVersion == null || flutterSdkVersion.isEmpty)
-              ? version.nameWithAlias
-              : flutterSdkVersion;
-
-      sdkVersionFile.file.write(versionFileContents);
+      sdkVersionFile.file.write(_versionContents(version));
     });
 
     _withFsError('Failed to write to release file', () {
@@ -221,24 +239,56 @@ class UpdateProjectReferencesWorkflow extends Workflow {
         ..debug('Flutter version: ${version.nameWithAlias}')
         ..debug('');
 
-      final snapshot = _preflight(project, version);
-      final Project updatedProject;
+      // Lock the complete synchronous write/rollback section. Keep the
+      // lock file so other processes always contend on the same inode.
+      _checkType(project.localFvmPath, FileSystemEntityType.directory);
+      final lock = File(p.join(project.localFvmPath, '.switch.lock'));
+      _checkType(lock.path, FileSystemEntityType.file);
+      lock.parent.createSync(recursive: true);
+      final handle = lock.openSync(mode: FileMode.append);
       try {
-        updatedProject = get<ProjectService>().update(
-          project,
-          flavors: {if (flavor != null) flavor: version.nameWithAlias},
-          flutterSdkVersion: version.nameWithAlias,
-        );
-        _updateLocalSdkReference(updatedProject, version);
-        _updateCurrentSdkReference(updatedProject, version);
-      } on FileSystemException {
-        _restore(snapshot);
-        rethrow;
-      }
-      _removeOldLink(project, updatedProject,
-          snapshot.links[p.join(project.localFvmPath, flutterSdkLink)]);
+        handle.lockSync(FileLock.exclusive);
+        final snapshot = _preflight(project, version);
+        if (ProjectConfig.loadFromDirectory(Directory(project.path)) !=
+            project.config) {
+          throw const AppException(
+              'Project config changed during SDK selection. Retry with the current config.');
+        }
+        final flavors = {if (flavor != null) flavor: version.nameWithAlias};
+        final planned = ProjectService.updatedConfig(project,
+            flavors: flavors, flutterSdkVersion: version.nameWithAlias);
+        final Project updatedProject;
+        try {
+          updatedProject = get<ProjectService>().update(
+            project,
+            flavors: flavors,
+            flutterSdkVersion: version.nameWithAlias,
+          );
+          _updateLocalSdkReference(updatedProject, version);
+          _updateCurrentSdkReference(updatedProject, version);
+        } on FileSystemException {
+          _restore(
+              snapshot,
+              project.copyWith(config: planned),
+              {
+                project.configPath: planned.toJson(),
+                project.legacyConfigPath: planned.toLegacyJson(),
+                p.join(project.localFvmPath, versionFile):
+                    _versionContents(version),
+                p.join(project.localFvmPath, releaseFile): version.name,
+              },
+              version.directory);
+          rethrow;
+        }
+        if (context.privilegedAccess) {
+          _removeOldLink(project, updatedProject,
+              snapshot.links[p.join(project.localFvmPath, flutterSdkLink)]);
+        }
 
-      return updatedProject;
+        return updatedProject;
+      } finally {
+        handle.closeSync();
+      }
     } on Exception catch (e, stackTrace) {
       Error.throwWithStackTrace(
         AppDetailedException('Error updating project references', e.toString()),

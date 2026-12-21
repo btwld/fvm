@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:git/git.dart';
 import 'package:path/path.dart' as path;
 
+import '../models/cache_flutter_version_model.dart';
 import '../models/flutter_version_model.dart';
 import '../models/git_reference_model.dart';
 import '../utils/exceptions.dart';
@@ -911,15 +912,17 @@ class GitService extends ContextualService {
 
       if (!hasFvmOwnedAlternate) return;
 
-      if (recovery || !get<CacheService>().looksLikeFlutterSdk(sdk)) {
+      final CacheFlutterVersion? installed =
+          recovery ? null : get<CacheService>().installedVersionAt(sdk);
+      if (installed == null) {
         throw const AppException(
             'A recovery copy or incomplete checkout still needs the Git cache.');
       }
-      await verifyWorkingTreeRoot(sdk.path);
+      await verifyWorkingTreeRoot(installed.directory);
       await get<ProcessService>().run(
         'git',
         args: ['repack', '-a'],
-        workingDirectory: sdk.path,
+        workingDirectory: installed.directory,
       );
 
       // Nothing needs restoring if the read or repack failed.

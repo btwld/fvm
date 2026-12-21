@@ -10,150 +10,125 @@ import '../utils/constants.dart';
 import '../utils/convert_posix_path.dart';
 import 'workflow.dart';
 
-/// Manages Melos settings for monorepo projects using FVM.
-///
-/// Configures Melos settings (melos.yaml) to work with the FVM-managed Flutter SDK
-/// by setting the sdkPath to point to the local .fvm/flutter_sdk symlink.
+/// Configures the SDK path in melos.yaml or the melos section of pubspec.yaml.
 class UpdateMelosSettingsWorkflow extends Workflow {
-  /// Creates a new [UpdateMelosSettingsWorkflow] with the provided context.
   const UpdateMelosSettingsWorkflow(super.context);
 
-  /// Finds melos.yaml file in the project or parent directories.
-  ///
-  /// Searches up to the git root or filesystem root.
-  File? _findMelosFile(Project project) {
-    var currentDir = Directory(project.path);
-
-    // Search up to git root or filesystem root
+  /// Stop at the nearest configuration, even if the update is declined.
+  void _findAndUpdateSettings(Project project) {
+    var directory = Directory(project.path);
     while (true) {
-      final melosFile = File(p.join(currentDir.path, 'melos.yaml'));
-
-      if (melosFile.existsSync()) {
-        logger.debug('Found melos.yaml at: ${melosFile.path}');
-
-        return melosFile;
-      }
-
-      // Check if we've reached git root (handles both .git directory and .git file for worktrees)
-      final gitDir = Directory(p.join(currentDir.path, '.git'));
-      final gitFile = File(p.join(currentDir.path, '.git'));
-      if (gitDir.existsSync() || gitFile.existsSync()) {
-        logger.debug('Reached git root, no melos.yaml found');
-
-        return null;
-      }
-
-      // Move to parent directory
-      final parent = currentDir.parent;
-      if (parent.path == currentDir.path) {
-        // Reached filesystem root
-        logger.debug('Reached filesystem root, no melos.yaml found');
-
-        return null;
-      }
-
-      currentDir = parent;
-    }
-  }
-
-  /// Calculates the relative path from melos.yaml to the Flutter SDK.
-  String _calculateSdkPath(Project project, File melosFile) {
-    final melosDir = p.dirname(melosFile.path);
-    final flutterSdkPath = p.join(project.localFvmPath, 'flutter_sdk');
-    final sdkPath = p.relative(flutterSdkPath, from: melosDir);
-
-    // Always convert to POSIX format for YAML compatibility
-    return convertToPosixPath(sdkPath);
-  }
-
-  /// Checks if the given path points to an FVM-managed Flutter SDK.
-  bool _isFvmPath(String path) {
-    return path.contains('.fvm/') || path.contains('.fvm\\');
-  }
-
-  /// Updates the melos.yaml file with the Flutter SDK path.
-  void _updateMelosFile(Project project, File melosFile) {
-    try {
-      final contents = melosFile.readAsStringSync();
-      final yamlEditor = YamlEditor(contents);
-
-      // Parse to check current state
-      final yaml = loadYaml(contents);
-      final currentSdkPath = yaml is Map ? yaml['sdkPath'] : null;
-      final expectedSdkPath = _calculateSdkPath(project, melosFile);
-
-      if (currentSdkPath == null) {
-        // Ask for confirmation before adding sdkPath
-        logger.info('Detected melos.yaml without FVM configuration.');
-        final confirm = logger.confirm(
-          'Would you like to configure melos.yaml to use FVM-managed Flutter SDK?',
-          defaultValue: false,
-        );
-
-        if (!confirm) {
-          logger.debug('User declined to configure melos.yaml for FVM.');
+      // Preserve the existing behavior for projects with a standalone file.
+      for (final name in ['melos.yaml', 'pubspec.yaml']) {
+        final file = File(p.join(directory.path, name));
+        final type = FileSystemEntity.typeSync(file.path, followLinks: false);
+        if (type == FileSystemEntityType.notFound) continue;
+        if (type != FileSystemEntityType.file) {
+          logger.debug('Skipping non-regular file: ${file.path}');
 
           return;
         }
 
-        // Add sdkPath
-        yamlEditor.update(['sdkPath'], expectedSdkPath);
-        melosFile.writeAsStringSync(yamlEditor.toString());
-        logger.success('Added FVM Flutter SDK path to melos.yaml');
-      } else if (_isFvmPath(currentSdkPath.toString())) {
-        // Check if update needed
-        if (currentSdkPath != expectedSdkPath) {
-          // Ask for confirmation before updating existing FVM path
-          final confirm = logger.confirm(
-            'Update existing FVM path in melos.yaml from "$currentSdkPath" to "$expectedSdkPath"?',
-            defaultValue: false,
+        try {
+          final editor = YamlEditor(file.readAsStringSync());
+          final root = editor.parseAt([]);
+          if (root is! YamlMap) return;
+          final inPubspec = name == 'pubspec.yaml';
+          if (inPubspec && !root.containsKey('melos')) continue;
+          final settings = inPubspec ? root['melos'] : root;
+          if (settings is! YamlMap) return;
+
+          _updateSdkPath(project, file, editor, settings['sdkPath']);
+        } on YamlException catch (e) {
+          logger.err(
+            'Error parsing $name: ${e.message}\n'
+            'Please ensure your $name is valid YAML format.',
           );
-
-          if (!confirm) {
-            logger.debug('User declined to update FVM path in melos.yaml.');
-
-            return;
-          }
-
-          yamlEditor.update(['sdkPath'], expectedSdkPath);
-          melosFile.writeAsStringSync(yamlEditor.toString());
-          logger.info('Updated FVM Flutter SDK path in melos.yaml');
-        } else {
-          logger.debug(
-            'Flutter SDK path in melos.yaml is already configured correctly',
-          );
+        } catch (e) {
+          logger.err('Failed to update $name: $e');
         }
-      } else {
-        // Non-FVM path - warn but don't modify
-        logger.warn(
-          'melos.yaml uses custom Flutter SDK at $currentSdkPath.\n'
-          'To use FVM-managed Flutter, update melos.yaml with:\n'
-          '  sdkPath: $expectedSdkPath',
-        );
+
+        return;
       }
-    } on YamlException catch (e) {
-      logger.err(
-        'Error parsing melos.yaml: ${e.message}\n'
-        'Please ensure your melos.yaml is valid YAML format.',
-      );
-    } catch (e) {
-      logger.err('Failed to update melos.yaml: $e');
+
+      // A worktree has a .git file instead of a directory.
+      final git = p.join(directory.path, '.git');
+      if (FileSystemEntity.typeSync(git, followLinks: false) !=
+              FileSystemEntityType.notFound ||
+          directory.parent.path == directory.path) {
+        return;
+      }
+      directory = directory.parent;
     }
   }
 
-  /// Updates Melos configuration for the project.
-  ///
-  /// Configures the "sdkPath" setting to point to the FVM-managed
-  /// Flutter SDK in melos.yaml if the file exists.
-  ///
-  /// If [updateMelosSettings] is disabled in the project config, this operation is skipped.
-  ///
-  /// Returns void, but logs success or error messages.
-  FutureOr<void> call(Project project) {
-    // Check if Melos settings management is enabled for this project
-    final updateMelosSettings = project.config?.updateMelosSettings ?? true;
+  void _updateSdkPath(
+    Project project,
+    File file,
+    YamlEditor editor,
+    Object? currentSdkPath,
+  ) {
+    final inPubspec = p.basename(file.path) == 'pubspec.yaml';
+    final name = inPubspec ? 'pubspec.yaml (melos)' : 'melos.yaml';
+    final expectedSdkPath = convertToPosixPath(
+      p.relative(
+        p.join(project.localFvmPath, 'flutter_sdk'),
+        from: file.parent.path,
+      ),
+    );
 
-    if (!updateMelosSettings) {
+    if (currentSdkPath == expectedSdkPath) {
+      logger.debug('Flutter SDK path in $name is already configured correctly');
+
+      return;
+    }
+    if (currentSdkPath != null &&
+        (currentSdkPath is! String ||
+            !p.posix
+                .split(convertToPosixPath(currentSdkPath))
+                .contains('.fvm'))) {
+      logger.warn(
+        '$name uses custom Flutter SDK at $currentSdkPath.\n'
+        'To use FVM-managed Flutter, update $name with:\n'
+        '  sdkPath: $expectedSdkPath',
+      );
+
+      return;
+    }
+
+    final add = currentSdkPath == null;
+    if (add) logger.info('Detected $name without FVM configuration.');
+    final confirm = logger.confirm(
+      add
+          ? 'Would you like to configure $name to use FVM-managed Flutter SDK?'
+          : 'Update existing FVM path in $name from "$currentSdkPath" to "$expectedSdkPath"?',
+      defaultValue: false,
+    );
+    if (!confirm) {
+      logger.debug('User declined to configure $name for FVM.');
+
+      return;
+    }
+
+    // A user or editor may have changed the file while we waited for input.
+    if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
+            FileSystemEntityType.file ||
+        file.readAsStringSync() != editor.toString()) {
+      logger.warn('Skipped $name because it changed during confirmation.');
+
+      return;
+    }
+    editor.update([if (inPubspec) 'melos', 'sdkPath'], expectedSdkPath);
+    file.writeAsStringSync(editor.toString());
+    if (add) {
+      logger.success('Added FVM Flutter SDK path to $name');
+    } else {
+      logger.info('Updated FVM Flutter SDK path in $name');
+    }
+  }
+
+  FutureOr<void> call(Project project) {
+    if (project.config?.updateMelosSettings == false) {
       logger.debug(
         '$kPackageName does not manage Melos settings for this project.',
       );
@@ -169,16 +144,6 @@ class UpdateMelosSettingsWorkflow extends Workflow {
       return null;
     }
 
-    // Find melos.yaml file
-    final melosFile = _findMelosFile(project);
-
-    if (melosFile == null) {
-      logger.debug('No melos.yaml file found in project hierarchy.');
-
-      return null;
-    }
-
-    // Update melos.yaml
-    _updateMelosFile(project, melosFile);
+    _findAndUpdateSettings(project);
   }
 }

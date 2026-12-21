@@ -25,6 +25,139 @@ void main() {
       tempDirs.cleanUp();
     });
 
+    group('Melos in pubspec.yaml', () {
+      late Directory root;
+      late File pubspec;
+
+      setUp(() {
+        root = tempDirs.create();
+        Directory(p.join(root.path, '.git')).createSync();
+        pubspec = File(p.join(root.path, 'pubspec.yaml'));
+      });
+
+      Future<Logger> runUpdate({
+        Directory? from,
+        bool confirm = true,
+        bool enabled = true,
+      }) async {
+        final directory = from ?? root;
+        createProjectConfig(
+          ProjectConfig(flutter: '3.10.0', updateMelosSettings: enabled),
+          directory,
+        );
+        final context = TestFactory.context(
+          generators: {
+            Logger: (context) => TestLogger(context)
+              ..setConfirmResponse('configure', confirm)
+              ..setConfirmResponse('Update existing FVM path', confirm),
+          },
+        );
+        final project = context.get<ProjectService>().findAncestor(
+              directory: directory,
+            );
+        await UpdateMelosSettingsWorkflow(context)(project);
+
+        return context.get<Logger>();
+      }
+
+      test('edits only melos.sdkPath and leaves a current path alone',
+          () async {
+        const source = '''
+name: example
+environment:
+  sdk: ^3.6.0
+  flutter: '>=3.24.0'
+workspace:
+  - apps/mobile
+melos:
+  sdkPath: .fvm/versions/3.10.0 # managed
+  scripts:
+    check: dart analyze
+other:
+  sdkPath: keep
+''';
+        pubspec.writeAsStringSync(source);
+        await runUpdate();
+        expect(
+          pubspec.readAsStringSync(),
+          source.replaceFirst('.fvm/versions/3.10.0', '.fvm/flutter_sdk'),
+        );
+
+        pubspec.setLastModifiedSync(DateTime(2001));
+        final before = pubspec.lastModifiedSync();
+        final logger = await runUpdate();
+        expect(pubspec.lastModifiedSync(), before);
+        expect(logger.outputs, isNot(contains(contains('User response'))));
+      });
+
+      test('adds a relative path in a parent only after confirmation',
+          () async {
+        final child = Directory(p.join(root.path, 'apps', 'mobile'))
+          ..createSync(recursive: true);
+        createPubspecYaml(child);
+        const source = 'name: root\nmelos:\n  useRootAsPackage: true\n';
+        pubspec.writeAsStringSync(source);
+        await runUpdate(from: child, confirm: false);
+        expect(pubspec.readAsStringSync(), source);
+
+        await runUpdate(from: child);
+        expect(
+          pubspec.readAsStringSync(),
+          '$source  sdkPath: apps/mobile/.fvm/flutter_sdk\n',
+        );
+        expect(File(p.join(root.path, 'melos.yaml')).existsSync(), isFalse);
+      });
+
+      test('respects opt-out, custom paths, and non-Melos projects', () async {
+        const source = 'name: root\nmelos: {}\n';
+        pubspec.writeAsStringSync(source);
+        await runUpdate(enabled: false);
+        expect(pubspec.readAsStringSync(), source);
+        for (final settings in [
+          'dev_dependencies:\n  melos: ^7.0.0',
+          'melos: false',
+          'melos:\n  sdkPath: /usr/local/flutter',
+          'melos:\n  sdkPath: vendor.fvm/flutter',
+        ]) {
+          final input = 'name: root\n$settings\n';
+          pubspec.writeAsStringSync(input);
+          await runUpdate();
+          expect(pubspec.readAsStringSync(), input);
+        }
+      });
+
+      test('honors worktree boundaries and prefers a local melos.yaml',
+          () async {
+        const source = 'name: root\nmelos: {}\n';
+        pubspec.writeAsStringSync(source);
+        final child = Directory(p.join(root.path, 'child'))..createSync();
+        createPubspecYaml(child);
+        File(p.join(child.path, '.git')).createSync();
+        await runUpdate(from: child);
+        expect(pubspec.readAsStringSync(), source);
+
+        final legacy = File(p.join(root.path, 'melos.yaml'))
+          ..writeAsStringSync('name: legacy\n');
+        await runUpdate();
+        expect(
+            legacy.readAsStringSync(), contains('sdkPath: .fvm/flutter_sdk'));
+        expect(pubspec.readAsStringSync(), source);
+      });
+
+      test('does not edit linked configurations', () async {
+        const source = 'name: root\nmelos: {}\n';
+        final target = File(p.join(tempDirs.create().path, 'target.yaml'))
+          ..writeAsStringSync(source);
+        Link(pubspec.path).createSync(target.path);
+        await runUpdate();
+        expect(target.readAsStringSync(), source);
+
+        Link(p.join(root.path, 'melos.yaml')).createSync(target.path);
+        await runUpdate();
+        expect(target.readAsStringSync(), source);
+      }, skip: Platform.isWindows);
+    });
+
     test('should detect melos.yaml and skip without confirmation', () async {
       final testDir = tempDirs.create();
       // Create test project

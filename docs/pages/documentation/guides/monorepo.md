@@ -15,13 +15,21 @@ Melos requires a `pubspec.yaml` at the root of the monorepo. Running `fvm use` a
 
 ### Automatic Melos Configuration
 
-**New in FVM 3.3.0**: FVM now automatically manages the `sdkPath` configuration in `melos.yaml` when you run `fvm use`. This ensures that all scripts and Melos commands utilize the FVM-managed Flutter SDK version, maintaining consistency across the monorepo.
+When you run `fvm use`, FVM looks for the nearest `melos.yaml` or existing
+`melos` mapping in `pubspec.yaml`, up to and including the Git root. If both
+exist in the same directory, FVM uses `melos.yaml`.
 
-When you run `fvm use`, FVM will:
-- Detect `melos.yaml` in the current directory or parent directories (up to the git root)
-- Add or update the `sdkPath` field to point to `.fvm/flutter_sdk`
-- Calculate the correct relative path for nested project structures
-- Preserve existing non-FVM paths with a warning
+FVM asks before adding `sdkPath` or changing an existing FVM path. The path is
+relative to the file that contains the Melos configuration. Declining the
+prompt or skipping input leaves the file unchanged. FVM preserves custom SDK
+paths and leaves workspace members and SDK constraints alone.
+
+For a root project with Melos in `pubspec.yaml`, the setting appears under `melos`.
+
+```yaml
+melos:
+  sdkPath: .fvm/flutter_sdk
+```
 
 ### Manual Configuration
 

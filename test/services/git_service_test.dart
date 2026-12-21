@@ -577,7 +577,7 @@ void main() {
       await git.ensureBareCacheIfPresent();
       await _expectHeadsTagsOnlyCache(cache);
       expect(await local(['rev-parse', 'refs/tags/release-only']), head);
-      await local(['cat-file', '-e', '$head^{commit}']);
+      expect(await local(['cat-file', '-t', head]), 'commit');
     });
 
     test('keeps stale backups and similarly named directories during migration',

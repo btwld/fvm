@@ -31,7 +31,8 @@ void main() {
 
     // Helper function to create a properly structured cache version
     CacheFlutterVersion createCacheVersion(String version) {
-      final versionDir = Directory(p.join(cacheDir.path, 'versions', version));
+      final versionDir =
+          Directory(p.normalize(p.join(cacheDir.path, 'versions', version)));
       versionDir.createSync(recursive: true);
 
       // Create bin directory
@@ -411,7 +412,11 @@ void main() {
           final dir =
               Directory(p.normalize(p.join(project.localFvmPath, path)));
           final outside = p.join(tempDirs.create().path, 'target');
-          if (dir.existsSync()) dir.renameSync(outside);
+          if (dir.existsSync()) {
+            dir.renameSync(outside);
+          } else {
+            Directory(outside).createSync();
+          }
           final link = Link(dir.path)..createSync(outside);
           final original = {
             for (final path in [
@@ -459,7 +464,14 @@ void main() {
       test('preserves a newer edit during a failed switch', () async {
         final context = TestFactory.context(
           privilegedAccess: true,
-          generators: {ProjectService: (c) => _ConcurrentEdit(c)},
+          generators: {
+            ProjectService: (c) => _DuringSwitch(c, () {
+                  File(project.configPath)
+                      .writeAsStringSync('{"flutter":"beta"}');
+                  throw const FileSystemException(
+                      'Simulated late write failure');
+                }),
+          },
         );
         final oldLegacy = File(project.legacyConfigPath).readAsBytesSync();
         final oldTarget = sdk.targetSync();
@@ -486,21 +498,29 @@ void main() {
             path: File(path).readAsBytesSync(),
         };
         final oldTarget = sdk.targetSync();
-        final versions = project.localVersionsCachePath;
-        await Process.run('chmod', ['555', versions]);
-        try {
-          await expectLater(
-            workflow(project, createCacheVersion('stable'), flavor: 'qa'),
-            throwsA(isA<AppDetailedException>()),
-          );
-          original.forEach((path, bytes) {
-            expect(File(path).readAsBytesSync(), bytes, reason: path);
-          });
-          expect(sdk.targetSync(), oldTarget);
-          expect(Link(project.localVersionSymlinkPath).targetSync(), oldTarget);
-        } finally {
-          await Process.run('chmod', ['755', versions]);
-        }
+        // Create a real collision after preflight, when the new pin has
+        // been written. This also exercises junction rollback on Windows.
+        final conflict = File(p.join(project.localVersionsCachePath, 'stable'));
+        final context = TestFactory.context(
+          privilegedAccess: true,
+          generators: {
+            ProjectService: (c) => _DuringSwitch(c, () {
+                  conflict.writeAsStringSync('new file');
+                }),
+          },
+        );
+        await expectLater(
+          UpdateProjectReferencesWorkflow(context)(
+              project, createCacheVersion('stable'),
+              flavor: 'qa'),
+          throwsA(isA<AppDetailedException>()),
+        );
+        expect(conflict.readAsStringSync(), 'new file');
+        original.forEach((path, bytes) {
+          expect(File(path).readAsBytesSync(), bytes, reason: path);
+        });
+        expect(sdk.targetSync(), oldTarget);
+        expect(Link(project.localVersionSymlinkPath).targetSync(), oldTarget);
       });
 
       test('preserves an occupied link slot and its previous pin', () async {
@@ -542,7 +562,7 @@ void main() {
         }
         await workflow(project, createCacheVersion('beta'));
         expect(pin.targetSync(), 'local-sdk');
-      });
+      }, skip: Platform.isWindows ? 'Junction targets are absolute' : false);
 
       test('leaves the versions path alone with links disabled', () async {
         final disabled = UpdateProjectReferencesWorkflow(
@@ -559,7 +579,7 @@ void main() {
         expect(Link(updated.localVersionSymlinkPath).existsSync(), isFalse);
         expect(sdk.existsSync(), isFalse);
       });
-    }, skip: Platform.isWindows);
+    });
 
     test('should handle file system errors gracefully', () async {
       // Skip on Windows where file permissions are different
@@ -772,8 +792,9 @@ void main() {
 
 class MockCacheFlutterVersion extends Mock implements CacheFlutterVersion {}
 
-class _ConcurrentEdit extends ProjectService {
-  const _ConcurrentEdit(super.context);
+class _DuringSwitch extends ProjectService {
+  final void Function() afterUpdate;
+  const _DuringSwitch(super.context, this.afterUpdate);
 
   @override
   Project update(
@@ -782,9 +803,9 @@ class _ConcurrentEdit extends ProjectService {
     String? flutterSdkVersion,
     bool? updateVscodeSettings,
   }) {
-    super.update(project,
+    final updated = super.update(project,
         flavors: flavors, flutterSdkVersion: flutterSdkVersion);
-    File(project.configPath).writeAsStringSync('{"flutter":"beta"}');
-    throw const FileSystemException('Simulated late write failure');
+    afterUpdate();
+    return updated;
   }
 }

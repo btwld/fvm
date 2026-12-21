@@ -32,6 +32,22 @@ void main() {
   });
 
   for (final ext in ['cmd', 'bat']) {
+    test('a missing $ext launcher keeps paths and arguments private', () async {
+      final wrapper = File('${dir.path}\\private-fvm.$ext');
+      await wrapper.writeAsString('@echo off');
+      final exe = ProcessRunner.resolveExecutable(wrapper.path);
+      await wrapper.delete();
+      final result = await ProcessRunner(
+        exe: exe,
+        hasSkipInput: false,
+      ).run(['--token=private-arg']);
+      expect(result.isError, isTrue);
+      expect(
+        (result.content.single as TextContent).text,
+        isNot(contains('private')),
+      );
+    });
+
     test('$ext preserves ordinary paths and refuses shell syntax', () async {
       final path = '${dir.path}\\fvm';
       final wrapper = File('$path.$ext');

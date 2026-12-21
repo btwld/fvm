@@ -100,7 +100,15 @@ class ProcessRunner {
     }
 
     // Windows can interpret batch files in cmd even with runInShell disabled.
-    final batch = Platform.isWindows && !exe.toLowerCase().endsWith('.exe');
+    final batch =
+        Platform.isWindows &&
+        (exe.toLowerCase().endsWith('.cmd') ||
+            exe.toLowerCase().endsWith('.bat'));
+    // A wrapper may have disappeared since discovery. In that case cmd
+    // would echo the launcher path instead of reporting a launch failure.
+    if (batch && !File(exe).existsSync()) {
+      return _error('Unable to run FVM. Check PATH and working directory.');
+    }
     if (batch &&
         (_batchSyntax.hasMatch(exe) || args.any(_batchSyntax.hasMatch))) {
       return _error('Use a native fvm.exe for shell-sensitive arguments.');

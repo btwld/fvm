@@ -1208,8 +1208,14 @@ class GitService extends ContextualService {
           return false;
         }
       }
-      // Moving a primary checkout breaks any attached worktrees.
-      for (final name in ['worktrees', 'commondir']) {
+      // A move can break relative alternates immediately. Even absolute
+      // alternates can strand a backup when the Git cache is replaced.
+      // Leave shared object stores and linked worktrees in place.
+      for (final name in [
+        'worktrees',
+        'commondir',
+        path.join('objects', 'info', 'alternates'),
+      ]) {
         if (FileSystemEntity.typeSync(path.join(gitDir, name),
                 followLinks: false) !=
             FileSystemEntityType.notFound) {

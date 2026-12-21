@@ -19,7 +19,7 @@ class EnsureCacheWorkflow extends Workflow {
     if (version.isCustom || !await get<GitService>().isManagedSdk(version)) {
       throw AppException(
         'Cannot safely repair the SDK at ${version.directory}. '
-        'Repair it manually or move it aside before reinstalling.',
+        'Check its Git worktrees and shared objects before manual repair.',
       );
     }
 

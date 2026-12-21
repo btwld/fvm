@@ -122,7 +122,9 @@ projects, plus the project you run the command from when it is configured.
 `unreferencedVersions` lists installed versions that none of them pin (the
 global version is never listed). If FVM cannot read a registered project's
 configuration, `versions` still lists cached SDKs and `unreferencedVersions`
-is empty. Run `fvm list` to see which project needs attention.
+is empty. Both `api list` and `api cleanup` include a `usageWarning` string
+only when pin data is incomplete. In that case `unused` and `removable` are
+empty and automatic removal is blocked. Run `fvm list` for the affected paths.
 Roots are recorded when you run `fvm use` or `fvm install` inside them, so
 treat `unreferencedVersions` as a hint rather than proof that an SDK is unused.
 

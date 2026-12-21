@@ -319,6 +319,7 @@ void main() {
       final decoded = jsonDecode(printed.join()) as Map<String, dynamic>;
       expect(decoded['projects'], isEmpty);
       expect(decoded['unreferencedVersions'], isEmpty);
+      expect(decoded.containsKey('usageWarning'), isFalse);
     });
 
     test('ignores malformed current project metadata', () async {
@@ -402,6 +403,10 @@ void main() {
       final planned =
           await runnerZoned(runner, ['fvm', 'api', 'cleanup', '--compress']);
       final cleanup = GetCleanupResponse.fromJson(planned.join());
+      final warning = (jsonDecode(listed.join()) as Map)['usageWarning'];
+      expect(warning, contains('SDK pins'));
+      expect(warning, isNot(contains(project.path)));
+      expect((jsonDecode(planned.join()) as Map)['usageWarning'], warning);
       expect(cleanup.unused, isEmpty);
       expect(cleanup.removable, isEmpty);
     });

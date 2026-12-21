@@ -24,6 +24,11 @@ class ApiService extends ContextualService {
     return GetProjectResponse(project: project);
   }
 
+  // The CLI warning includes the paths of unreadable projects. Keep those
+  // paths and parser details out of machine-readable previews.
+  static const _incompleteUsage =
+      'Could not read all SDK pins. Run fvm list to check project settings.';
+
   /// Returns all cached Flutter SDK versions with optional size calculation.
   /// Set [skipCacheSizeCalculation] to true for faster response on large caches.
   Future<GetCacheVersionsResponse> getCachedVersions({
@@ -48,6 +53,7 @@ class ApiService extends ContextualService {
       size: formatFriendlyBytes(size),
       versions: versions,
       projects: usage.projectPaths,
+      usageWarning: usage.unreadableProjects.isEmpty ? null : _incompleteUsage,
       unreferencedVersions: usage.unusedNames([
         for (final version in versions) version.nameWithAlias,
       ]),
@@ -62,6 +68,7 @@ class ApiService extends ContextualService {
       upgrades: plan.upgrades,
       unused: plan.unused,
       removable: plan.removable,
+      usageWarning: plan.usageWarning == null ? null : _incompleteUsage,
     );
   }
 

@@ -5,7 +5,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1] / 'workflows'
-PULL_REQUEST_WORKFLOWS = ('test-docs.yml', 'test-install.yml', 'test.yml')
+PULL_REQUEST_WORKFLOWS = ('test-docker.yml', 'test-docs.yml', 'test-install.yml', 'test.yml')
 ACTIVITY_TYPES = ('opened', 'synchronize', 'reopened', 'ready_for_review')
 # `== false` is false when the pull_request context is missing, so push,
 # schedule, workflow_dispatch, and reusable release calls would skip too.

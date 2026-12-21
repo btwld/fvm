@@ -2,6 +2,19 @@ name: Test Docker images
 
 on:
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+    paths:
+      - ".docker/**"
+      - ".dockerignore"
+      - ".github/workflows/deploy_docker.yml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/test-docker.yml"
+  push:
+    branches: [main, develop]
     paths:
       - ".docker/**"
       - ".dockerignore"
@@ -15,6 +28,7 @@ permissions:
 
 jobs:
   test:
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:

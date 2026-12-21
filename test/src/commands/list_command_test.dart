@@ -5,6 +5,7 @@ import 'package:fvm/src/api/models/json_response.dart';
 import 'package:fvm/src/models/flutter_version_model.dart';
 import 'package:fvm/src/models/project_model.dart';
 import 'package:fvm/src/services/cache_service.dart';
+import 'package:fvm/src/services/git_service.dart';
 import 'package:fvm/src/services/logger_service.dart';
 import 'package:fvm/src/services/project_registry_service.dart';
 import 'package:io/io.dart';
@@ -144,6 +145,25 @@ void main() {
 
       expect(await runner.run(['fvm', 'list']), ExitCode.success.code);
       expect(plainOutput(context.get<Logger>()), isNot(unusedCell));
+    });
+
+    test('lists SDKs without unused hints when a project config is malformed',
+        () async {
+      final context = TestFactory.fastContext();
+      final project =
+          Project.loadFromDirectory(createConfiguredProject(name: 'bad_list'));
+      context.get<ProjectRegistryService>().track(project);
+      File(project.configPath).writeAsStringSync('{');
+      FakeFlutterSdkFixture.install(context, FlutterVersion.parse('stable'));
+      final runner = TestFactory.fastCommandRunner(context: context);
+
+      expect(await runner.run(['fvm', 'list']), ExitCode.success.code);
+      final output = plainOutput(context.get<Logger>());
+      expect(output, contains('stable'));
+      expect(
+          output, contains(Directory(project.path).resolveSymbolicLinksSync()));
+      expect(output, isNot(contains('Unused')));
+      expect(output, isNot(contains('fvm cleanup')));
     });
 
     test('still lists versions when the registry is malformed', () async {
@@ -325,6 +345,30 @@ void main() {
   });
 
   group('fvm api cleanup', () {
+    test(
+        'keeps API list data but suppresses removal hints for malformed configs',
+        () async {
+      final context = TestFactory.fastContext();
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
+      final project =
+          Project.loadFromDirectory(createConfiguredProject(name: 'bad_api'));
+      context.get<ProjectRegistryService>().track(project);
+      File(project.configPath).writeAsStringSync('[]');
+      FakeFlutterSdkFixture.install(context, FlutterVersion.parse('stable'));
+      final runner = TestFactory.fastCommandRunner(context: context);
+
+      final listed =
+          await runnerZoned(runner, ['fvm', 'api', 'list', '--compress']);
+      final list = GetCacheVersionsResponse.fromJson(listed.join());
+      expect(list.versions.single.nameWithAlias, 'stable');
+      expect(list.unreferencedVersions, isEmpty);
+      final planned =
+          await runnerZoned(runner, ['fvm', 'api', 'cleanup', '--compress']);
+      final cleanup = GetCleanupResponse.fromJson(planned.join());
+      expect(cleanup.unused, isEmpty);
+      expect(cleanup.removable, isEmpty);
+    });
+
     test('returns structured cached patch upgrades', () async {
       final projectDir = createConfiguredProject(
         name: 'upgrade_api',
@@ -370,6 +414,7 @@ void main() {
         flutter: '3.10.0',
       );
       final context = TestFactory.fastContext();
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('3.10.0'));
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('3.10.5'));
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('beta'));
@@ -401,6 +446,7 @@ void main() {
 
     test('lists unused SDK names', () async {
       final context = TestFactory.fastContext();
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('stable'));
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('beta'));
       final runner = TestFactory.fastCommandRunner(context: context);

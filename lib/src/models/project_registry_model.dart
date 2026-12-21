@@ -77,11 +77,21 @@ class CacheProjectUsage {
   /// The globally linked version, if one is set.
   final String? globalVersion;
 
+  /// Project roots whose pins could not be fully determined.
+  final List<String> unreadableProjects;
+
   const CacheProjectUsage({
     required this.projectPaths,
     required this.projectReferencesByVersion,
     required this.globalVersion,
+    this.unreadableProjects = const [],
   });
+
+  /// An incomplete scan cannot prove that any SDK is unused.
+  String? get warning => unreadableProjects.isEmpty
+      ? null
+      : 'Could not read all SDK pins in ${unreadableProjects.join(', ')}. '
+          'Fix the project configuration before removing unused SDKs.';
 
   /// How many known projects pin [version], as their Flutter version or through
   /// a flavor. A project that pins the same SDK more than once still counts as
@@ -99,7 +109,9 @@ class CacheProjectUsage {
   /// Whether nothing FVM knows about is using [version]. The globally linked
   /// SDK counts as in use even when no project pins it.
   bool isUnused(String version) =>
-      version != globalVersion && countFor(version) == 0;
+      unreadableProjects.isEmpty &&
+      version != globalVersion &&
+      countFor(version) == 0;
 
   /// Sorted installed names that [isUnused] considers unused.
   ///

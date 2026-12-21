@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:fvm/src/models/config_model.dart';
 import 'package:fvm/src/models/flutter_version_model.dart';
 import 'package:fvm/src/models/project_model.dart';
 import 'package:fvm/src/services/cache_service.dart';
+import 'package:fvm/src/services/git_service.dart';
 import 'package:fvm/src/services/logger_service.dart';
 import 'package:fvm/src/services/project_registry_service.dart';
 import 'package:io/io.dart';
@@ -10,10 +12,35 @@ import 'package:test/test.dart';
 
 import '../../testing_utils.dart';
 
+class _ConfirmLogger extends Logger {
+  final void Function() onConfirm;
+
+  _ConfirmLogger(super.context, this.onConfirm);
+
+  @override
+  bool confirm(String? message, {required bool defaultValue}) {
+    onConfirm();
+    return true;
+  }
+}
+
+class _ChangingCache extends CacheService {
+  _ChangingCache(super.context);
+
+  @override
+  Future<void> remove(FlutterVersion version) async {
+    await super.remove(version);
+    if (version.name == 'beta') {
+      setGlobal(getVersion(FlutterVersion.parse('stable'))!);
+    }
+  }
+}
+
 void main() {
   group('fvm cleanup', () {
     test('shows unused SDK names', () async {
       final context = TestFactory.fastContext();
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('3.10.0'));
       final runner = TestFactory.fastCommandRunner(context: context);
 
@@ -32,6 +59,7 @@ void main() {
 
     test('removes unused SDKs only with explicit confirmation', () async {
       final context = TestFactory.fastContext();
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('3.10.0'));
       final runner = TestFactory.fastCommandRunner(context: context);
 
@@ -99,6 +127,7 @@ void main() {
 
     test('does not remove unused SDKs without confirmation', () async {
       final context = TestFactory.fastContext(skipInput: true);
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('3.10.0'));
       final runner = TestFactory.fastCommandRunner(context: context);
 
@@ -148,6 +177,167 @@ void main() {
         context.get<CacheService>().getVersion(FlutterVersion.parse('3.10.5')),
         isNotNull,
       );
+    });
+
+    test('blocks removal when a registered config cannot be read', () async {
+      final context = TestFactory.fastContext();
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
+      final project = Project.loadFromDirectory(
+          createConfiguredProject(name: 'bad_cleanup'));
+      context.get<ProjectRegistryService>().track(project);
+      File(project.configPath).writeAsStringSync('{');
+      final stable = FlutterVersion.parse('stable');
+      FakeFlutterSdkFixture.install(context, stable);
+      final runner = TestFactory.fastCommandRunner(context: context);
+
+      expect(await runner.run(['fvm', 'cleanup']), ExitCode.success.code);
+      final preview = context.get<Logger>().outputs.join('\n');
+      expect(preview,
+          contains(Directory(project.path).resolveSymbolicLinksSync()));
+      expect(preview, isNot(contains('Unused SDKs:')));
+      expect(preview, isNot(contains('fvm cleanup --remove-unused')));
+      final code =
+          await runner.run(['fvm', 'cleanup', '--remove-unused', '--yes']);
+      expect(code, isNot(ExitCode.success.code));
+      expect(context.get<CacheService>().getVersion(stable), isNotNull);
+    });
+
+    test('keeps custom, copied and unrelated SDKs alongside managed checkouts',
+        () async {
+      final context = TestFactory.fastContext();
+      final manual = FlutterVersion.parse('custom_local');
+      final copied = FlutterVersion.parse('3.10.0');
+      final unrelated = FlutterVersion.parse('3.10.5');
+      final stable = FlutterVersion.parse('stable');
+      for (final version in [manual, copied, unrelated, stable]) {
+        final sdk = FakeFlutterSdkFixture.install(context, version);
+        if (version == copied) {
+          Directory('${sdk.directory}/.git').deleteSync();
+          continue;
+        }
+        for (final args in [
+          ['init', '--quiet'],
+          [
+            'remote',
+            'add',
+            'origin',
+            version == unrelated
+                ? 'https://example.invalid/other.git'
+                : context.flutterUrl
+          ],
+        ]) {
+          final result =
+              Process.runSync('git', args, workingDirectory: sdk.directory);
+          expect(result.exitCode, 0, reason: result.stderr.toString());
+        }
+      }
+      final runner = TestFactory.fastCommandRunner(context: context);
+
+      final code =
+          await runner.run(['fvm', 'cleanup', '--remove-unused', '--yes']);
+
+      expect(code, ExitCode.success.code);
+      expect(context.get<CacheService>().getVersion(manual), isNotNull);
+      expect(context.get<CacheService>().getVersion(copied), isNotNull);
+      expect(context.get<CacheService>().getVersion(unrelated), isNotNull);
+      expect(context.get<CacheService>().getVersion(stable), isNull);
+    });
+
+    test('stops when a config breaks during confirmation', () async {
+      final project = Project.loadFromDirectory(
+        createConfiguredProject(name: 'bad_during_prompt'),
+      );
+      final context = TestFactory.fastContext(
+        generators: {
+          Logger: (context) => _ConfirmLogger(context, () {
+                File(project.configPath).writeAsStringSync('{');
+              }),
+        },
+      );
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
+      context.get<ProjectRegistryService>().track(project);
+      final beta = FlutterVersion.parse('beta');
+      FakeFlutterSdkFixture.install(context, beta);
+      final runner = TestFactory.fastCommandRunner(context: context);
+
+      final code = await runner.run(['fvm', 'cleanup', '--remove-unused']);
+
+      expect(code, ExitCode.data.code);
+      expect(context.get<CacheService>().getVersion(beta), isNotNull);
+    });
+
+    test('rechecks SDK ownership after confirmation', () async {
+      final context = TestFactory.fastContext(
+        generators: {
+          Logger: (context) => _ConfirmLogger(context, () {
+                (context.get<GitService>() as FakeGitService)
+                    .managedSdkOverride = false;
+              }),
+        },
+      );
+      final git = context.get<GitService>() as FakeGitService;
+      git.managedSdkOverride = true;
+      final stable = FlutterVersion.parse('stable');
+      FakeFlutterSdkFixture.install(context, stable);
+      final runner = TestFactory.fastCommandRunner(context: context);
+
+      expect(await runner.run(['fvm', 'cleanup', '--remove-unused']),
+          ExitCode.success.code);
+      expect(git.managedSdkOverride, isFalse);
+      expect(context.get<CacheService>().getVersion(stable), isNotNull);
+    });
+
+    test(
+        'rechecks flavor pins after confirmation without expanding the selection',
+        () async {
+      final dir = createConfiguredProject(name: 'change_at_prompt');
+      final context = TestFactory.fastContext(
+        generators: {
+          Logger: (context) => _ConfirmLogger(context, () {
+                createProjectConfig(
+                    const ProjectConfig(flavors: {'dev': 'beta'}), dir);
+              }),
+        },
+      );
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
+      context
+          .get<ProjectRegistryService>()
+          .track(Project.loadFromDirectory(dir));
+      final stable = FlutterVersion.parse('stable');
+      final beta = FlutterVersion.parse('beta');
+      FakeFlutterSdkFixture.install(context, stable);
+      FakeFlutterSdkFixture.install(context, beta);
+      final runner = TestFactory.fastCommandRunner(context: context);
+
+      expect(await runner.run(['fvm', 'cleanup', '--remove-unused']),
+          ExitCode.success.code);
+
+      expect(
+          context
+              .get<ProjectRegistryService>()
+              .calculateUsage()
+              .countFor('beta'),
+          1);
+      expect(context.get<CacheService>().getVersion(stable), isNotNull);
+      expect(context.get<CacheService>().getVersion(beta), isNotNull);
+    });
+
+    test('rechecks the global link between deletions even with --yes',
+        () async {
+      final context = TestFactory.fastContext(
+          generators: {CacheService: _ChangingCache.new});
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
+      final stable = FlutterVersion.parse('stable');
+      final beta = FlutterVersion.parse('beta');
+      FakeFlutterSdkFixture.install(context, stable);
+      FakeFlutterSdkFixture.install(context, beta);
+      final runner = TestFactory.fastCommandRunner(context: context);
+
+      expect(await runner.run(['fvm', 'cleanup', '--remove-unused', '--yes']),
+          ExitCode.success.code);
+
+      expect(context.get<CacheService>().getVersion(beta), isNull);
+      expect(context.get<CacheService>().getVersion(stable), isNotNull);
     });
 
     test('does not remove SDKs when the registry is malformed', () async {

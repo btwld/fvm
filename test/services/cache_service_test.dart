@@ -221,6 +221,31 @@ void main() {
         });
       }
 
+      test('refuses a primary checkout with a linked worktree', () async {
+        final sdk = mismatched();
+        Future<void> git(List<String> args, String cwd) async {
+          final result = await Process.run('git', args, workingDirectory: cwd);
+          expect(result.exitCode, 0, reason: result.stderr.toString());
+        }
+
+        await git(['init'], sdk.directory);
+        await git([
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.org',
+          'commit',
+          '--allow-empty',
+          '-m',
+          'initial'
+        ], sdk.directory);
+        final sibling = path.join(tempDir.path, 'linked');
+        await git(
+            ['worktree', 'add', '--detach', sibling, 'HEAD'], sdk.directory);
+        expectPreserved(sdk);
+        await git(['cat-file', '-e', 'HEAD'], sibling);
+      });
+
       test('a competing writer can claim even an empty destination', () {
         final sdk = mismatched();
         final dest = Directory(path.join(tempDir.path, '3.10.5'))..createSync();

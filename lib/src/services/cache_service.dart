@@ -333,6 +333,21 @@ class CacheService extends ContextualService {
           'Cannot safely relocate the SDK at ${version.directory}.');
     }
 
+    // Both the primary checkout and its worktrees store path references.
+    // A plain directory rename would leave the other side pointing at the
+    // old location. Listing also fails closed on inaccessible metadata.
+    final gitDir = path.join(source.path, '.git');
+    if (FileSystemEntity.typeSync(gitDir, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        Directory(gitDir).listSync(followLinks: false).any((entry) => const {
+              'worktrees',
+              'commondir'
+            }.contains(path.basename(entry.path)))) {
+      throw AppException(
+        'Cannot safely move ${source.path}. Check for linked Git worktrees.',
+      );
+    }
+
     final destination = path.join(parent, sdkVersion);
     if (FileSystemEntity.typeSync(destination, followLinks: false) !=
         FileSystemEntityType.notFound) {

@@ -2,6 +2,7 @@
 import 'dart:io';
 
 import 'package:fvm/src/services/project_service.dart';
+import 'package:path/path.dart' as p;
 import 'package:fvm/src/utils/which.dart';
 import 'package:test/test.dart';
 
@@ -12,6 +13,9 @@ void main() {
     test('Full version format workflow', () async {
       for (final command in ['flutter', 'dart']) {
         if (which(command) == null) {
+          if (Platform.environment['FVM_REQUIRE_SDK_TESTS'] == 'true') {
+            fail('$command is required for the SDK workflow');
+          }
           markTestSkipped('$command is not available in PATH');
           return;
         }
@@ -79,7 +83,7 @@ void main() {
       await _testVersion(appTestRunner, 'master', 'Master Channel');
 
       await _testVersion(appTestRunner, '2.10.0', 'Specific Version');
-      await _testVersion(appTestRunner, 'v2.10.0', 'Version with v prefix');
+      await _testVersion(appTestRunner, 'v1.16.3', 'Version with v prefix');
       await _testVersion(
         appTestRunner,
         '2.10.0@beta',
@@ -87,7 +91,7 @@ void main() {
       );
       await _testVersion(
         appTestRunner,
-        'v2.10.0@beta',
+        'v1.16.3@beta',
         'Version with v prefix and beta channel',
       );
 
@@ -149,7 +153,8 @@ Future<void> _testVersion(
   print('----- Testing $description: $version -----');
 
   // Use the version with --force flag to bypass constraint checks in tests
-  await _runChecked(runner, ['fvm', 'use', version, '--force', '--skip-setup']);
+  await _runChecked(runner,
+      ['fvm', 'use', version, '--force', '--skip-setup', '--skip-pub-get']);
 
   // Verify the config file exists
   final project = runner.context.get<ProjectService>().findAncestor();
@@ -163,9 +168,22 @@ Future<void> _testVersion(
   print('Config file after update:');
   print(configFile.readAsStringSync());
 
-  // Verify the Flutter version information
-  print('Flutter version:');
-  await _runChecked(runner, ['fvm', 'flutter', '--version']);
+  expect(project.pinnedVersion?.nameWithAlias, version);
+  // Historical engines may have no native artifact for the host. Verify the
+  // actual checkout for tags, including the original prefix and @channel.
+  final pin = project.pinnedVersion!;
+  if (pin.isRelease) {
+    final checkout = p.join(runner.context.versionsCachePath, pin.name);
+    final refs = await Process.run(
+        'git', ['rev-parse', 'HEAD', '${pin.version}^{commit}'],
+        workingDirectory: checkout);
+    expect(refs.exitCode, 0, reason: refs.stderr.toString());
+    final commits = refs.stdout.toString().trim().split(RegExp(r'\s+'));
+    expect(commits, hasLength(2));
+    expect(commits.first, commits.last);
+  } else {
+    await _runChecked(runner, ['fvm', 'flutter', '--version']);
+  }
 
   print('------------------------------');
 }
@@ -244,50 +262,42 @@ Future<void> _testInstallFlags(TestCommandRunner runner) async {
 Future<void> _testForkFunctionality(TestCommandRunner runner) async {
   print('----- Testing Fork Functionality -----');
 
-  const testForkName = 'leo';
-  const testForkUrl = 'https://github.com/leoafarias/flutter.git';
-
+  const testForkName = 'localfork';
+  final stable = p.join(runner.context.versionsCachePath, 'stable');
+  final fork = Directory(p.join(createTempDir().path, 'flutter.git'));
+  final clone = await Process.run('git', [
+    'clone',
+    '--bare',
+    '--no-local',
+    '--depth=1',
+    stable,
+    fork.path,
+  ]);
+  expect(clone.exitCode, 0, reason: clone.stderr.toString());
+  final branch = await Process.run('git', ['branch', 'test-channel'],
+      workingDirectory: fork.path);
+  expect(branch.exitCode, 0, reason: branch.stderr.toString());
+  final url = Uri.file(fork.path).toString();
+  await _runChecked(runner, ['fvm', 'fork', 'add', testForkName, url]);
   try {
-    // Test adding a real fork
-    print('Testing fork add...');
-    await _runChecked(
-        runner, ['fvm', 'fork', 'add', testForkName, testForkUrl]);
-    print('Fork add: SUCCESS');
-
-    // Test listing forks
-    print('Testing fork list...');
     await _runChecked(runner, ['fvm', 'fork', 'list']);
-    print('Fork list: SUCCESS');
-
-    // Test installing from fork with custom branch
-    print('Testing fork install with custom branch...');
-    await _runChecked(runner, ['fvm', 'install', '$testForkName/leo-test-21']);
-    print('Fork install with custom branch: SUCCESS');
-
-    // Test using fork version
-    print('Testing fork use...');
+    await _runChecked(runner, [
+      'fvm',
+      'install',
+      '$testForkName/test-channel',
+      '--no-setup',
+    ]);
     await _runChecked(runner, [
       'fvm',
       'use',
-      '$testForkName/leo-test-21',
+      '$testForkName/test-channel',
       '--force',
       '--skip-setup',
+      '--skip-pub-get',
     ]);
-    print('Fork use: SUCCESS');
-
-    // Clean up - remove fork
+    final project = runner.context.get<ProjectService>().findAncestor();
+    expect(project.pinnedVersion?.nameWithAlias, '$testForkName/test-channel');
+  } finally {
     await _runChecked(runner, ['fvm', 'fork', 'remove', testForkName]);
-    print('Fork remove: SUCCESS');
-  } catch (e) {
-    print('Fork functionality test error: $e');
-    // Clean up on error
-    try {
-      await runner.run(['fvm', 'fork', 'remove', testForkName]);
-    } catch (_) {
-      // Ignore cleanup errors
-    }
-    rethrow;
   }
-
-  print('------------------------------');
 }

@@ -79,6 +79,18 @@ def workflows():
 
 
 class DraftCiTests(unittest.TestCase):
+    def test_native_tests_require_manual_opt_in(self):
+        sections = _mapping(_prepare((ROOT / 'test.yml').read_text(encoding='utf-8')))
+        dispatch = _mapping(_mapping(sections['on'])['workflow_dispatch'])
+        native = _mapping(_mapping(dispatch['inputs'])['native'])
+        self.assertEqual(native['type'], 'boolean')
+        self.assertEqual(native['default'], 'false')
+        job = _mapping(sections['jobs'])['test-os']
+        self.assertEqual(
+            _property(job, 'if'),
+            "${{ " + DRAFT_GUARD + " && github.event_name == 'workflow_dispatch' && inputs.native }}",
+        )
+
     def test_draft_guard_runs_for_non_pull_request_events(self):
         self.assertTrue(runs_for_draft_value(None))
         self.assertTrue(runs_for_draft_value(False))

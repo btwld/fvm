@@ -48,6 +48,11 @@ on:
       - ".github/workflows/test-install.yml"
 
   workflow_dispatch:
+    inputs:
+      native:
+        description: "Also test the CLI and fvm_mcp on macOS and Windows"
+        type: boolean
+        default: false
 
 env:
   SDK_VERSION: "3.10.0"
@@ -123,6 +128,11 @@ jobs:
         with:
           with-coverage: 'true'
 
+      - name: Verify generated mappers and package version
+        run: |
+          git diff --exit-code -- pubspec.lock
+          dart test test/ensure_build_test.dart
+
       - name: fvm_mcp | Format check
         working-directory: fvm_mcp
         run: dart format --output=none --set-exit-if-changed .
@@ -162,17 +172,17 @@ jobs:
 
 
   test-os:
-    # Paused to limit GitHub Actions usage. Keep the draft guard when unpausing.
-    if: ${{ github.event.pull_request.draft != true && false }}
+    # Keep native runners opt-in to limit GitHub Actions usage.
+    if: ${{ github.event.pull_request.draft != true && github.event_name == 'workflow_dispatch' && inputs.native }}
     name: Test on ${{ matrix.os }}
     timeout-minutes: 45
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
 
-    steps:        
+    steps:
       - name: Checkout
         uses: actions/checkout@v4
 

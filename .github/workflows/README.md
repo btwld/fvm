@@ -2,9 +2,14 @@
 
 ## Hosted runner policy
 
-GitHub Actions currently uses Linux runners only to limit compute usage.
-macOS and Windows tests, deployments, Homebrew updates, and ARM64 smoke jobs
-are paused. FVM MCP releases build Linux archives only. Restore the platform
+Automated checks run on Linux to limit compute usage. Maintainers can also
+run the CLI and `fvm_mcp` checks on macOS and Windows by selecting **native**
+in a manual **Test CLI** run or running
+`gh workflow run test.yml --ref <branch> -f native=true`. This adds both
+platforms to the normal Linux checks for that run only.
+
+macOS and Windows deployments, Homebrew updates, and ARM64 smoke jobs are
+paused. FVM MCP releases build Linux archives only. Restore the platform
 jobs before promising new macOS or Windows release assets.
 
 ## Draft pull requests
@@ -86,6 +91,20 @@ longer required.
 **Trigger**: Push, non-draft pull request, workflow_call, manual dispatch  
 **Purpose**: Run all tests and quality checks  
 **Used by**: Other workflows for validation before deployment
+
+The CLI runs the fast suite and a separate Git suite restricted to local
+repositories. Linux also verifies generated files after the tests. To repeat
+these checks locally, start with the committed lockfile and run
+
+```sh
+dart pub get --enforce-lockfile
+dart test -x "sdk || network || git || integration || migration"
+GIT_ALLOW_PROTOCOL=file dart test -t git -x "sdk || network || integration || migration"
+dart test test/ensure_build_test.dart
+```
+
+The last command regenerates the mappers and `lib/src/version.dart`.
+Review and commit any generated changes alongside their source changes.
 
 ### `test-install.yml` 
 **Trigger**: Push and non-draft pull request when install scripts change, plus manual dispatch  

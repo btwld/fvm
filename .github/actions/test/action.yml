@@ -11,8 +11,15 @@ runs:
   using: "composite"
   steps:
     - name: Run tests
-      run: dart test -x "sdk || network || git || integration || migration" --coverage=coverage
+      run: dart test -x "sdk || network || git || integration || migration" ${{ inputs.with-coverage == 'true' && '--coverage=coverage' || '' }}
       shell: bash
+
+    - name: Run local Git tests
+      run: dart test -t git -x "sdk || network || integration || migration"
+      shell: bash
+      env:
+        GIT_ALLOW_PROTOCOL: file
+        GIT_TERMINAL_PROMPT: "0"
 
     - name: Generate coverage report
       run: dart run grinder coverage

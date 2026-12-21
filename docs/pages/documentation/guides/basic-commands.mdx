@@ -135,6 +135,10 @@ shown in the warning. FVM keeps the project registered and checks it again
 on the next run. A deleted project or one with both configuration files
 removed no longer counts.
 
+If the configuration in the current project cannot be read, its cache
+path may also be unavailable. FVM lists the cache selected by the environment
+or global settings and disables cleanup for that run.
+
 ## cleanup
 
 Shows cached patch upgrades and unused SDKs without changing projects. FVM

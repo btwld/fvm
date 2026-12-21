@@ -14,7 +14,11 @@ import 'cache_service.dart';
 /// Records the project roots FVM has seen for this cache, so `fvm list` can
 /// tell which cached SDKs no known project pins.
 class ProjectRegistryService extends ContextualService {
-  const ProjectRegistryService(super.context);
+  /// A failed startup read can leave the command viewing a fallback cache.
+  /// Keep that cache read-only for the entire run, even after a repair.
+  final String? unreadableProject;
+
+  const ProjectRegistryService(super.context, {this.unreadableProject});
 
   /// Canonical absolute identity for a project root, so the same project
   /// reached through a symlink or a relative path records only one entry.
@@ -178,6 +182,14 @@ class ProjectRegistryService extends ContextualService {
   /// Throws [ProjectRegistryException] when the registry exists but cannot be
   /// read; callers decide whether that is fatal.
   CacheProjectUsage calculateUsage({Project? includeCurrent}) {
+    if (unreadableProject case final path?) {
+      return CacheProjectUsage(
+        projectPaths: const [],
+        projectReferencesByVersion: const {},
+        globalVersion: null,
+        unreadableProjects: [path],
+      );
+    }
     final cache = get<CacheService>();
     final paths = <String>[];
     final unreadable = <String>{};

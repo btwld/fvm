@@ -346,6 +346,43 @@ void main() {
 
   group('fvm api cleanup', () {
     test(
+        'a broken working directory cannot trigger cleanup of the fallback cache',
+        () async {
+      final project = createConfiguredProject(name: 'broken_here');
+      File(p.join(project.path, '.fvmrc')).writeAsStringSync('[]');
+      final cache = createTempDir('fallback_cache');
+      final home = createTempDir('fallback_home');
+      final sdk = File(p.join(cache.path, 'versions', 'stable', 'version'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('3.10.0');
+
+      // The CLI reads the actual working directory before building the runner.
+      Future<ProcessResult> run(List<String> args) => Process.run(
+            Platform.resolvedExecutable,
+            [p.absolute('bin', 'main.dart'), ...args],
+            workingDirectory: project.path,
+            environment: {
+              'HOME': home.path,
+              'USERPROFILE': home.path,
+              'APPDATA': home.path,
+              'XDG_CONFIG_HOME': home.path,
+              'FVM_CACHE_PATH': cache.path,
+            },
+          );
+
+      final listing = await run(['api', 'list', '--compress']);
+      expect(listing.exitCode, ExitCode.success.code,
+          reason: '${listing.stderr}');
+      final list = GetCacheVersionsResponse.fromJson(listing.stdout as String);
+      expect(list.versions.single.nameWithAlias, 'stable');
+      expect(list.unreferencedVersions, isEmpty);
+
+      final removal = await run(['cleanup', '--remove-unused', '--yes']);
+      expect(removal.exitCode, ExitCode.data.code, reason: '${removal.stderr}');
+      expect(sdk.readAsStringSync(), '3.10.0');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test(
         'keeps API list data but suppresses removal hints for malformed configs',
         () async {
       final context = TestFactory.fastContext();

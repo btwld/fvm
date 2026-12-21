@@ -101,11 +101,14 @@ void main() {
     // Test 2: On global version
     test('On global version', () async {
       final testRunner = TestFactory.commandRunner();
-      const installVersion = '2.2.0@stable';
-      const releaseVersion = '2.2.0';
+      // This test actually boots the tool, including on Apple Silicon.
+      const releaseVersion = '3.38.1';
+      const installVersion = '$releaseVersion@stable';
 
       // Install specific version
-      await testRunner.run(['fvm', 'install', installVersion, '--setup']);
+      final installed = await testRunner
+          .runOrThrow(['fvm', 'install', installVersion, '--setup']);
+      expect(installed, ExitCode.success.code);
       final cacheVersion = testRunner.context.get<CacheService>().getVersion(
             FlutterVersion.parse(installVersion),
           );
@@ -130,6 +133,11 @@ void main() {
         runInShell: true,
         environment: updatedEnvironments,
       );
+
+      expect(dartVersionResult.exitCode, 0,
+          reason: dartVersionResult.stderr.toString());
+      expect(flutterVersionResult.exitCode, 0,
+          reason: flutterVersionResult.stderr.toString());
 
       // Get release information
       final release = await testRunner.context

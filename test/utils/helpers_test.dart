@@ -1,12 +1,56 @@
 import 'dart:io';
 
+import 'package:fvm/src/models/flutter_version_model.dart';
+import 'package:fvm/src/services/logger_service.dart';
 import 'package:fvm/src/utils/helpers.dart';
 import 'package:fvm/src/version.dart';
 import 'package:path/path.dart';
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
 
+import '../testing_utils.dart';
+
 void main() {
+  group('cache size', () {
+    test('counts nested files and follows file links as before', () async {
+      final dir = Directory.systemTemp.createTempSync('sizes');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      expect(await getDirectorySize(dir), 0);
+      final source = File(join(dir.path, 'nested', 'data'))
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([1, 2, 3]);
+      expect(await getDirectorySize(dir), 3);
+      if (!Platform.isWindows) {
+        Link(join(dir.path, 'copy')).createSync(source.path);
+        Link(join(dir.path, 'missing')).createSync(join(dir.path, 'absent'));
+        expect(await getDirectorySize(dir), 6);
+      }
+    });
+
+    test('the CLI skips a disappeared SDK while the API reports the error',
+        () async {
+      final context = TestFactory.fastContext();
+      final versions = [
+        for (var i = 0; i < 9; i++)
+          FakeFlutterSdkFixture.install(
+              context, FlutterVersion.parse('3.10.$i')),
+      ];
+      Directory(versions.first.directory).deleteSync(recursive: true);
+      var expected = 0;
+      for (final sdk in versions.skip(1)) {
+        for (final entry in Directory(sdk.directory)
+            .listSync(recursive: true)
+            .whereType<File>()) {
+          expected += entry.lengthSync();
+        }
+      }
+      expect(await getFullDirectorySize(versions, context.get<Logger>()),
+          expected);
+      await expectLater(
+          getFullDirectorySize(versions), throwsA(isA<FileSystemException>()));
+      expect(await getFullDirectorySize([]), 0);
+    });
+  });
   test('Does CLI version match', () async {
     final yaml = File(
       join(Directory.current.path, 'pubspec.yaml'),

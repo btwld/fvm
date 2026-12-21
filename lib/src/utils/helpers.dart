@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:dart_mappable/dart_mappable.dart';
@@ -333,12 +334,20 @@ String formatFriendlyBytes(int bytes, [int decimals = 2]) {
 }
 
 /// Calculates total size of a directory recursively.
-Future<int> getDirectorySize(Directory dir) async {
+Future<int> getDirectorySize(Directory dir) {
+  final directory = dir.path;
+  return Isolate.run(() => _measureDirectory(directory));
+}
+
+// Stream directory entries in a worker so synchronous length checks never
+// block CLI output or interrupt handling on the main isolate.
+Future<int> _measureDirectory(String directory) async {
+  final dir = Directory(directory);
   int total = 0;
 
   await for (FileSystemEntity entity in dir.list(recursive: true)) {
     if (entity is File) {
-      total += await entity.length();
+      total += entity.lengthSync();
     }
   }
 
@@ -347,50 +356,42 @@ Future<int> getDirectorySize(Directory dir) async {
 
 Future<int> _getVersionDirectorySize(
   CacheFlutterVersion version,
-  Logger logger,
+  Logger? logger,
 ) async {
   try {
     return await getDirectorySize(version.directory.dir);
   } on FileSystemException catch (e) {
+    if (logger == null) rethrow;
     logger.debug('Cannot access ${version.name} for size calculation: $e');
 
     return 0;
   } catch (e) {
-    // Log error but continue with zero for this directory
+    if (logger == null) rethrow;
     logger.warn('Error calculating size for ${version.name}: $e');
 
     return 0;
   }
 }
 
-/// Calculates total size of all cached Flutter versions in parallel.
+/// Keep at most four size scans active even on a large cache. The CLI
+/// logs unreadable SDKs and totals the rest. The JSON API propagates errors.
 Future<int> getFullDirectorySize(
-  List<CacheFlutterVersion> versions,
-  Logger logger,
-) async {
-  if (versions.isEmpty) return 0;
-
-  try {
-    // Process all directories in parallel with error handling for each
-    final sizes = await Future.wait(
-      versions.map((version) => _getVersionDirectorySize(version, logger)),
-    );
-
-    // Sum all sizes in one operation
-    var total = 0;
-    for (final size in sizes) {
-      total += size;
+  List<CacheFlutterVersion> versions, [
+  Logger? logger,
+]) async {
+  final pending = versions.iterator;
+  Future<int> scan() async {
+    var subtotal = 0;
+    while (pending.moveNext()) {
+      subtotal += await _getVersionDirectorySize(pending.current, logger);
     }
-
-    return total;
-  } catch (e) {
-    // Fallback if parallel execution fails
-    logger.err(
-      'Failed to calculate total directory size due to internal error: $e',
-    );
-
-    return 0;
+    return subtotal;
   }
+
+  final totals = await Future.wait(
+    List.generate(math.min(4, versions.length), (_) => scan()),
+  );
+  return totals.fold<int>(0, (total, size) => total + size);
 }
 
 /// Updates environment variables by prepending paths to PATH.

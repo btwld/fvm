@@ -34,15 +34,8 @@ class ApiService extends ContextualService {
       includeCurrent: get<ProjectService>().tryFindAncestor(),
     );
 
-    var size = 0;
-    if (!skipCacheSizeCalculation) {
-      final versionSizes = await Future.wait(
-        versions.map((version) {
-          return getDirectorySize(Directory(version.directory));
-        }),
-      );
-      size = versionSizes.fold<int>(0, (a, b) => a + b);
-    }
+    final size =
+        skipCacheSizeCalculation ? 0 : await getFullDirectorySize(versions);
 
     return GetCacheVersionsResponse(
       size: formatFriendlyBytes(size),

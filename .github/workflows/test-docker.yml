@@ -1,0 +1,49 @@
+name: Test Docker images
+
+on:
+  pull_request:
+    paths:
+      - ".docker/**"
+      - ".dockerignore"
+      - ".github/workflows/deploy_docker.yml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/test-docker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - name: Build both variants into an OCI archive
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./.docker/Dockerfile
+          platforms: linux/amd64,linux/arm64/v8
+          push: false
+          outputs: type=oci,dest=${{ runner.temp }}/fvm.tar
+      - name: Check the manifest and run both CLIs locally
+        run: |
+          expected=$(awk '/^version:/ {print $2}' pubspec.yaml)
+          test -n "$expected"
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+          for arch in amd64 arm64; do
+            skopeo --override-os linux --override-arch "$arch" copy \
+              "oci-archive:$RUNNER_TEMP/fvm.tar" "docker-daemon:fvm:test-$arch"
+            image="fvm:test-$arch"
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "linux/$arch"
+            actual=$(docker run --rm --pull=never --platform "linux/$arch" "$image" fvm --version)
+            test "$actual" = "$expected"
+          done

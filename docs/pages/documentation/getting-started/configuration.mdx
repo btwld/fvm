@@ -33,8 +33,8 @@ This contains the version linked to the project. This file is automatically crea
 
 -  `flutter`: The version of the Flutter SDK to be used, falling back to the flutter value if not explicitly set.
 -  `cachePath`: Defines the path to the project's cache directory.
--  `useGitCache`: (default: true) Indicates whether the Git cache is used for dependencies.
--  `gitCachePath`: Sets the path to the Git cache directory, applicable if useGitCache is true.
+-  `useGitCache`: (default: true) Controls whether FVM maintains a local Git cache for Flutter SDK installs.
+-  `gitCachePath`: Use a dedicated directory for the Flutter Git cache. Keep project checkouts and linked worktrees elsewhere. If FVM cannot verify the cache, preserve the original directory and choose an empty path before retrying. Installed SDKs can still depend on objects in the original cache.
 -  `flutterUrl`: Specifies the URL to the Flutter SDK repository.
 -  `privilegedAccess`: (default: true) Determines if configurations requiring elevated permissions are enabled.
 -  `flavors`: A map defining custom project flavors for different configurations.

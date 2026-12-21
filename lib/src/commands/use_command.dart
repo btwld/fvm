@@ -61,31 +61,14 @@ class UseCommand extends BaseFvmCommand {
     final flavorOption = stringArg('flavor');
     final skipSetup = boolArg('skip-setup');
 
-    String? version;
-
     final useVersion = UseVersionWorkflow(context);
     final ensureCache = EnsureCacheWorkflow(context);
     final validateFlutterVersion = ValidateFlutterVersionWorkflow(context);
     final project = get<ProjectService>().findAncestor();
 
-    // If no version was passed as argument check project config.
-    if (argResults!.rest.isEmpty) {
-      version = project.pinnedVersion?.nameWithAlias;
-      final versions = await get<CacheService>().getAllVersions();
-      // If no config found, ask which version to select.
-      version ??= logger.cacheVersionSelector(versions);
-    } else {
-      // Get version from first arg
-      version = firstRestArg;
-    }
-
-    // At this point, version could still be null, so we need to ensure it's not
-    if (version == null) {
-      throw UsageException(
-        'Please provide a Flutter SDK version or run in a project with FVM configured.',
-        usage,
-      );
-    }
+    var version = firstRestArg ??
+        project.pinnedVersion?.nameWithAlias ??
+        logger.cacheVersionSelector(await get<CacheService>().getAllVersions());
 
     // Get valid flutter version. Force version if is to be pinned.
     if (pinOption) {

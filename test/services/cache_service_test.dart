@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:fvm/fvm.dart';
+import 'package:fvm/src/utils/exclusive_move.dart';
 import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
 
@@ -179,6 +180,87 @@ void main() {
     });
 
     group('moveToSdkVersionDirectory', () {
+      CacheFlutterVersion mismatched(
+          {String name = '3.10.0', String actual = '3.10.5'}) {
+        final sdk = FakeFlutterSdkFixture.install(
+          context,
+          FlutterVersion.parse(name),
+          state: FakeFlutterSdkState.versionMismatch,
+          mismatchCachedVersion: actual,
+        );
+        File(path.join(sdk.directory, 'work')).writeAsStringSync('source');
+        return sdk;
+      }
+
+      void expectPreserved(CacheFlutterVersion sdk) {
+        expect(() => cacheService.moveToSdkVersionDirectory(sdk),
+            throwsA(isA<AppException>()));
+        expect(File(path.join(sdk.directory, 'work')).readAsStringSync(),
+            'source');
+      }
+
+      for (final prefix in ['', 'myfork/']) {
+        test('preserves occupied ${prefix}destination and source', () {
+          final sdk = mismatched(name: '${prefix}3.10.0');
+          final target = path.join(path.dirname(sdk.directory), '3.10.5');
+          final work = File(path.join(target, 'work'))
+            ..createSync(recursive: true)
+            ..writeAsStringSync('destination');
+          expectPreserved(sdk);
+          expect(work.readAsStringSync(), 'destination');
+        });
+
+        test('moves within the ${prefix}cache when free', () {
+          final sdk = mismatched(name: '${prefix}3.10.0');
+          cacheService.moveToSdkVersionDirectory(sdk);
+          expect(Directory(sdk.directory).existsSync(), isFalse);
+          expect(
+              File(path.join(path.dirname(sdk.directory), '3.10.5', 'work'))
+                  .readAsStringSync(),
+              'source');
+        });
+      }
+
+      test('a competing writer can claim even an empty destination', () {
+        final sdk = mismatched();
+        final dest = Directory(path.join(tempDir.path, '3.10.5'))..createSync();
+        // Exercise the actual move after the preflight check lost the race.
+        expect(() => moveDirectoryExclusively(sdk.directory, dest.path),
+            throwsA(isA<AppException>()));
+        expect(dest.listSync(), isEmpty);
+        expect(File(path.join(sdk.directory, 'work')).readAsStringSync(),
+            'source');
+      });
+
+      test('preserves a regular file at the destination', () {
+        final sdk = mismatched();
+        final file = File(path.join(tempDir.path, '3.10.5'))
+          ..writeAsStringSync('original');
+        expectPreserved(sdk);
+        expect(file.readAsStringSync(), 'original');
+      });
+
+      test('preserves a dangling link at the destination', () {
+        final sdk = mismatched();
+        final link = Link(path.join(tempDir.path, '3.10.5'));
+        final target = path.join(tempDir.path, 'missing');
+        try {
+          link.createSync(target);
+        } on FileSystemException catch (error) {
+          if (!Platform.isWindows || error.osError?.errorCode != 1314) rethrow;
+          markTestSkipped('Windows symlink privilege required');
+          return;
+        }
+        expectPreserved(sdk);
+        expect(link.targetSync(), target);
+      });
+
+      for (final actual in ['3.10.0', '../3.10.1', 'other/3.10.1']) {
+        test('rejects same or redirected destination $actual', () {
+          expectPreserved(mismatched(actual: actual));
+        });
+      }
+
       test('throws exception when sdk version is null', () {
         final version = FlutterVersion.parse('custom_test');
         final versionDir = Directory(path.join(tempDir.path, version.name))

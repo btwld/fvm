@@ -1270,20 +1270,97 @@ class GitService extends ContextualService {
           (result.stdout as String).trimRight(), slot.path)) {
         return false;
       }
-      final origin = await get<ProcessService>().run(
+      return await _matchesLocalOrigin(slot.path, expected);
+    } on Exception {
+      return false;
+    }
+  }
+
+  Future<bool> _matchesLocalOrigin(String directory, String expected) async {
+    final origin = await get<ProcessService>().run(
+      'git',
+      args: [
+        'config',
+        '--local',
+        '--no-includes',
+        '--null',
+        '--get-all',
+        'remote.origin.url'
+      ],
+      workingDirectory: directory,
+    );
+    return expected.isNotEmpty && origin.stdout == '$expected\x00';
+  }
+
+  // Release tags can outlive the branches they were built from. Only use
+  // them as evidence of recoverable history when the local mirror still
+  // holds the same refs and objects. Never fetch during a cleanup preview.
+  Future<bool> _mirrorHasSdkTags(CacheFlutterVersion sdk) async {
+    final mirror = Directory(context.gitCachePath);
+    if (sdk.fromFork ||
+        !context.gitCache ||
+        FileSystemEntity.typeSync(mirror.path, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        !await _isBareRepository(mirror.path) ||
+        !await _matchesLocalOrigin(mirror.path, context.flutterUrl)) {
+      return false;
+    }
+
+    Future<Set<String>> tags(String directory) async {
+      final result = await get<ProcessService>().run(
         'git',
         args: [
-          'config',
-          '--local',
-          '--no-includes',
-          '--null',
-          '--get-all',
-          'remote.origin.url',
+          'for-each-ref',
+          '--format=%(objecttype) %(objectname) %(refname)',
+          'refs/tags'
         ],
-        workingDirectory: slot.path,
+        workingDirectory: directory,
       );
+      return (result.stdout as String)
+          .split('\n')
+          .where((s) => s.isNotEmpty)
+          .toSet();
+    }
 
-      return expected.isNotEmpty && origin.stdout == '$expected\x00';
+    final expected = await tags(sdk.directory);
+    return expected.isNotEmpty &&
+        (await tags(mirror.path)).containsAll(expected);
+  }
+
+  /// Bulk removal needs stronger evidence than a matching origin. A clean
+  /// index alone misses local branches, detached commits and stashes.
+  Future<bool> canRemoveSdk(CacheFlutterVersion version) async {
+    if (!await isManagedSdk(version)) return false;
+    final git = get<ProcessService>();
+    try {
+      final status = await git.run('git',
+          args: [
+            '--no-optional-locks',
+            'status',
+            '--porcelain',
+            '--untracked-files=normal',
+            '--ignore-submodules=none'
+          ],
+          workingDirectory: version.directory);
+      if ((status.stdout as String).isNotEmpty) return false;
+      Future<bool> hasLocalCommits({bool includeTags = false}) async {
+        final result = await git.run('git',
+            args: [
+              'rev-list',
+              '--max-count=1',
+              'HEAD',
+              '--all',
+              '--not',
+              '--remotes=origin',
+              if (includeTags) '--tags'
+            ],
+            workingDirectory: version.directory);
+        return (result.stdout as String).isNotEmpty;
+      }
+
+      if (!await hasLocalCommits()) return true;
+      return !await hasLocalCommits(includeTags: true) &&
+          await _mirrorHasSdkTags(version);
     } on Exception {
       return false;
     }

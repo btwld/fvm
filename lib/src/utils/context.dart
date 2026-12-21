@@ -103,13 +103,18 @@ class FvmContext with FvmContextMappable {
     bool? stdinHasTerminal,
     Level? logLevel,
     bool isTest = false,
+    bool allowCacheListingOnConfigError = false,
   }) {
     final resolvedAppConfigPath = appConfigPath ?? kAppConfigFile;
 
     // Load all configs
+    String? unreadableProject;
     final builtConfig = AppConfigService.buildConfig(
       overrides: configOverrides,
       appConfigPath: resolvedAppConfigPath,
+      onProjectReadError: allowCacheListingOnConfigError
+          ? (path) => unreadableProject = path
+          : null,
     );
     final environment = {...Platform.environment};
     if (isTest) {
@@ -132,7 +137,15 @@ class FvmContext with FvmContextMappable {
       stdinHasTerminal:
           stdinHasTerminal ?? _detectStdinHasTerminal(isTest: isTest),
       isTest: isTest,
-      generators: {..._defaultGenerators, ...?generatorsOverride},
+      generators: {
+        ..._defaultGenerators,
+        ...?generatorsOverride,
+        if (unreadableProject != null)
+          ProjectRegistryService: (context) => ProjectRegistryService(
+                context,
+                unreadableProject: unreadableProject,
+              ),
+      },
     );
   }
 

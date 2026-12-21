@@ -108,6 +108,17 @@ class CacheService extends ContextualService {
     return CacheFlutterVersion.fromVersion(version, directory: versionDir.path);
   }
 
+  /// Only identify an SDK when the parsed name maps back to this exact slot.
+  CacheFlutterVersion? installedVersionAt(Directory directory) {
+    if (!_looksLikeFlutterSdk(directory)) return null;
+    final name = _relativeVersionNameFromCachePath(directory.path);
+    if (name == null) return null;
+    final sdk = getVersion(FlutterVersion.parse(name));
+    return sdk != null && path.equals(sdk.directory, directory.path)
+        ? sdk
+        : null;
+  }
+
   /// Lists all installed Flutter SDK versions, sorted newest first.
   Future<List<CacheFlutterVersion>> getAllVersions() async {
     final versionsDir = Directory(context.versionsCachePath);
@@ -116,22 +127,17 @@ class CacheService extends ContextualService {
     final cacheVersions = <CacheFlutterVersion>[];
 
     Future<void> processDirectory(Directory dir, {String? forkName}) async {
-      if (_looksLikeFlutterSdk(dir)) {
-        try {
-          final name = _relativeVersionNameFromCachePath(dir.path);
-          if (name == null) return;
-          final version = FlutterVersion.parse(name);
-
-          final cacheVersion = getVersion(version);
-          if (cacheVersion != null) {
-            cacheVersions.add(cacheVersion);
-          }
-        } on FormatException catch (e) {
-          logger.debug('Skipping invalid version directory ${dir.path}: $e');
-        } catch (e) {
-          logger.warn('Error processing ${dir.path}: $e');
+      try {
+        final sdk = installedVersionAt(dir);
+        if (sdk != null) {
+          cacheVersions.add(sdk);
+          return;
         }
-
+      } on FormatException catch (e) {
+        logger.debug('Skipping invalid version directory ${dir.path}: $e');
+        return;
+      } catch (e) {
+        logger.warn('Error processing ${dir.path}: $e');
         return;
       }
 

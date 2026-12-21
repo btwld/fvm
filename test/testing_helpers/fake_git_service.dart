@@ -7,6 +7,12 @@ import 'package:fvm/src/services/git_service.dart';
 class FakeGitService extends GitService {
   FakeGitService(super.context);
 
+  bool? managedSdkOverride;
+
+  @override
+  Future<bool> isManagedSdk(CacheFlutterVersion version) async =>
+      managedSdkOverride ?? await super.isManagedSdk(version);
+
   int ensureBareCacheCalls = 0;
   int updateLocalMirrorCalls = 0;
   int removeLocalMirrorCalls = 0;

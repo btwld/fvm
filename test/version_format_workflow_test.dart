@@ -2,7 +2,6 @@
 import 'dart:io';
 
 import 'package:fvm/src/services/project_service.dart';
-import 'package:fvm/src/utils/context.dart';
 import 'package:fvm/src/utils/which.dart';
 import 'package:test/test.dart';
 
@@ -55,18 +54,10 @@ void main() {
         reason: 'Failed to run flutter pub get: ${pubGetResult.stderr}',
       );
 
-      // Create a test runner that operates in the test directory
-      // First create a proper test context with TestFactory
-      final baseContext = TestFactory.context();
-
-      // Then create a context with the working directory override
-      final testContext = FvmContext.create(
-        workingDirectoryOverride: appDir.path,
-        isTest: true,
-        configOverrides: baseContext
-            .config, // Use the config from TestFactory which has proper paths
+      // Keep fork changes in the test's private app config.
+      final appTestRunner = TestCommandRunner(
+        TestFactory.context(workingDirectoryOverride: appDir.path),
       );
-      final appTestRunner = TestCommandRunner(testContext);
 
       // Display FVM version
       print('FVM version:');

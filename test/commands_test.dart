@@ -82,10 +82,6 @@ void main() {
       expect(linkExists, isTrue);
     });
 
-    test('Remove Channel Command', () async {
-      await runner.runOrThrow(['fvm', 'remove', channel]);
-    });
-
     test('Install Release', () async {
       await runner.runOrThrow(['fvm', 'install', release]);
       final valid = FlutterVersion.parse(release);
@@ -143,12 +139,19 @@ void main() {
       expect(await runner.runOrThrow(['fvm', 'list']), ExitCode.success.code);
     });
 
-    test('Remove Release', () async {
-      expect(
-        await runner.runOrThrow(['fvm', 'remove', release]),
-        ExitCode.success.code,
-      );
-    });
+    for (final name in [channel, release]) {
+      test('Remove installed $name', () async {
+        final version = FlutterVersion.parse(name);
+        final cache = context.get<CacheService>();
+        FakeFlutterSdkFixture.install(context, version);
+        expect(cache.getVersion(version), isNotNull);
+
+        final code = await runner.runOrThrow(['fvm', 'remove', name]);
+
+        expect(code, ExitCode.success.code);
+        expect(cache.getVersion(version), isNull);
+      });
+    }
   });
 
   group('Commands', () {

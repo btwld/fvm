@@ -279,15 +279,20 @@ Future<void> _testForkFunctionality(TestCommandRunner runner) async {
   expect(branch.exitCode, 0, reason: branch.stderr.toString());
   final url = Uri.file(fork.path).toString();
   await _runChecked(runner, ['fvm', 'fork', 'add', testForkName, url]);
+  // The next CLI invocation reads the fork written by the previous one.
+  final forkRunner = TestCommandRunner(TestFactory.context(
+    appConfigPath: runner.context.appConfigPath,
+    workingDirectoryOverride: runner.context.workingDirectory,
+  ));
   try {
-    await _runChecked(runner, ['fvm', 'fork', 'list']);
-    await _runChecked(runner, [
+    await _runChecked(forkRunner, ['fvm', 'fork', 'list']);
+    await _runChecked(forkRunner, [
       'fvm',
       'install',
       '$testForkName/test-channel',
       '--no-setup',
     ]);
-    await _runChecked(runner, [
+    await _runChecked(forkRunner, [
       'fvm',
       'use',
       '$testForkName/test-channel',
@@ -295,7 +300,7 @@ Future<void> _testForkFunctionality(TestCommandRunner runner) async {
       '--skip-setup',
       '--skip-pub-get',
     ]);
-    final project = runner.context.get<ProjectService>().findAncestor();
+    final project = forkRunner.context.get<ProjectService>().findAncestor();
     expect(project.pinnedVersion?.nameWithAlias, '$testForkName/test-channel');
   } finally {
     await _runChecked(runner, ['fvm', 'fork', 'remove', testForkName]);

@@ -245,6 +245,29 @@ jobs:
         shell: bash
         run: dart run grinder integration-test
 
+  sdk-workflow:
+    name: Multi-SDK workflow
+    needs: [test, changes]
+    if: ${{ github.event.pull_request.draft != true && github.event_name == 'workflow_dispatch' && inputs.native }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ env.SDK_VERSION }}
+      - name: Prepare a disposable Flutter installation
+        run: |
+          dart pub get --enforce-lockfile
+          FVM_CACHE_PATH="$RUNNER_TEMP/bootstrap" dart run bin/main.dart install stable
+          echo "$RUNNER_TEMP/bootstrap/versions/stable/bin" >> "$GITHUB_PATH"
+      - name: Run the real SDK tests with one shared mirror writer
+        env:
+          FVM_REQUIRE_SDK_TESTS: "true"
+        run: dart test --concurrency=1 --timeout=45m -t sdk
+
   migration-test:
     needs: changes
     if: ${{ github.event.pull_request.draft != true && needs.changes.outputs.integration == 'true' }}

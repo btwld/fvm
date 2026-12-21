@@ -6,7 +6,10 @@ Automated checks run on Linux to limit compute usage. Maintainers can also
 run the CLI and `fvm_mcp` checks on macOS and Windows by selecting **native**
 in a manual **Test CLI** run or running
 `gh workflow run test.yml --ref <branch> -f native=true`. This adds both
-platforms to the normal Linux checks for that run only.
+platforms to the normal Linux checks for that run only. It also runs the
+SDK-tagged tests on a separate Linux runner. That job installs Flutter first
+and fails if either executable is missing. It runs one test file at a time
+because the SDK tests share a Git mirror.
 
 macOS and Windows deployments, Homebrew updates, and ARM64 smoke jobs are
 paused. FVM MCP releases build Linux archives only. Restore the platform

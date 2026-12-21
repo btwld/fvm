@@ -91,6 +91,21 @@ void main() {
       expect(version2.dartBinPath, path.join('/path/to/cache', 'bin'));
     });
 
+    test('custom v-prefixed SDKs keep their version ordering and Dart path',
+        () {
+      final version = CacheFlutterVersion.fromVersion(
+        FlutterVersion.parse('custom_v1.17.5'),
+        directory: '/path/to/cache',
+      );
+
+      expect(
+        version.dartExec,
+        path.join('/path/to/cache', 'bin', 'cache', 'dart-sdk', 'bin',
+            dartExecFileName),
+      );
+      expect(version.compareTo(FlutterVersion.parse('1.17.6')), lessThan(0));
+    });
+
     test('dartExec getter', () {
       final version = CacheFlutterVersion.fromVersion(
         FlutterVersion.release('2.0.0'),

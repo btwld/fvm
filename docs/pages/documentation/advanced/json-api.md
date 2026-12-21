@@ -210,10 +210,15 @@ fvm api releases [options]
 Returns the FVM version, effective settings and local paths. Paths can include
 usernames and project names. Review them before sharing the output.
 
-The response omits environment variables, raw configuration, internal debug
-fields and paths containing `://`. It includes `flutterUrl` only for the default
-Flutter repository. Clients that read `context.config` or `context.environment`
-in earlier versions should use the individual settings below.
+**Upgrading a 4.x script**
+
+The `context` object no longer returns `environment`, `config`, `debugLabel` or
+`generators`. Read effective settings such as `context.gitCache` directly.
+Read any environment variables you need from the calling process.
+`context.flutterUrl` appears only for the default Flutter repository.
+Path fields containing `://` are omitted. Treat missing fields as unavailable.
+These changes apply to both pretty and compressed context output. The separate
+`api project` response can still include project configuration and dependency URLs.
 
 `skipInputRequested` records the explicit `--fvm-skip-input` flag. `skipInput`
 also accounts for CI and non-interactive input. `lastUpdateCheck` is an ISO 8601

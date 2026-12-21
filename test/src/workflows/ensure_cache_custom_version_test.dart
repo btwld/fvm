@@ -43,6 +43,33 @@ void main() {
     }
   }
 
+  for (final alternate in [
+    '../../../../../mirror.git/objects',
+    Directory.systemTemp.absolute.path
+  ]) {
+    test('keeps a broken checkout with alternate $alternate in place',
+        () async {
+      final context = TestFactory.fastContext(skipInput: true);
+      final sdk = FakeFlutterSdkFixture.install(
+          context, FlutterVersion.parse('stable'),
+          state: FakeFlutterSdkState.invalidExecutable);
+      await runGitCommand(['init'], workingDirectory: sdk.directory);
+      await runGitCommand(['remote', 'add', 'origin', context.flutterUrl],
+          workingDirectory: sdk.directory);
+      final file = File('${sdk.directory}/.git/objects/info/alternates')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(alternate);
+
+      await expectLater(
+          EnsureCacheWorkflow(context).call(sdk), throwsA(isA<AppException>()));
+      expect(file.readAsStringSync(), alternate);
+      expect(
+          (context.get<FlutterService>() as FakeFlutterService)
+              .installedVersions,
+          isEmpty);
+    });
+  }
+
   for (final managed in [false, true]) {
     test('checks local Git origin before SDK repair (managed: $managed)',
         () async {

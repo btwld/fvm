@@ -81,10 +81,10 @@ class EnsureCacheWorkflow extends Workflow {
     if (selectedOption == firstOption) {
       logger.info('Moving SDK to the correct cache directory...');
       get<CacheService>().moveToSdkVersionDirectory(version);
+    } else {
+      logger.info('Removing incorrect SDK version...');
+      await get<CacheService>().remove(version);
     }
-
-    logger.info('Removing incorrect SDK version...');
-    await get<CacheService>().remove(version);
 
     return await call(version, shouldInstall: true);
   }

@@ -8,6 +8,7 @@ import 'package:pub_semver/pub_semver.dart';
 import '../models/cache_flutter_version_model.dart';
 import '../models/flutter_version_model.dart';
 import '../utils/exceptions.dart';
+import '../utils/exclusive_move.dart';
 import '../utils/extensions.dart';
 import '../utils/file_utils.dart';
 import 'base_service.dart';
@@ -314,29 +315,48 @@ class CacheService extends ContextualService {
       );
     }
 
-    final versionDir = Directory(version.directory);
-    if (!versionDir.existsSync()) return;
-
-    final versionString =
-        version.fromFork ? '${version.fork}/$sdkVersion' : sdkVersion;
-    final targetVersion = FlutterVersion.parse(versionString);
-    final newDir = getVersionCacheDir(targetVersion);
-
-    if (newDir.existsSync()) {
-      newDir.deleteSync(recursive: true);
+    final source = getVersionCacheDir(version);
+    final target = FlutterVersion.parse(sdkVersion);
+    final parent = version.fromFork
+        ? path.join(context.versionsCachePath, version.fork!)
+        : context.versionsCachePath;
+    if (!target.isRelease ||
+        target.fromFork ||
+        target.releaseChannel != null ||
+        !path.equals(source.path, version.directory) ||
+        !path.equals(source.parent.path, parent) ||
+        !path.isWithin(context.versionsCachePath, source.path) ||
+        [context.versionsCachePath, parent, source.path].any((dir) =>
+            FileSystemEntity.typeSync(dir, followLinks: false) !=
+            FileSystemEntityType.directory)) {
+      throw AppException(
+          'Cannot safely relocate the SDK at ${version.directory}.');
     }
 
-    // renameSync requires the parent directory to exist
-    if (targetVersion.fromFork) {
-      final forkDir = Directory(
-        path.join(context.versionsCachePath, targetVersion.fork!),
+    // Both the primary checkout and its worktrees store path references.
+    // A plain directory rename would leave the other side pointing at the
+    // old location. Listing also fails closed on inaccessible metadata.
+    final gitDir = path.join(source.path, '.git');
+    if (FileSystemEntity.typeSync(gitDir, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        Directory(gitDir).listSync(followLinks: false).any((entry) => const {
+              'worktrees',
+              'commondir'
+            }.contains(path.basename(entry.path)))) {
+      throw AppException(
+        'Cannot safely move ${source.path}. Check for linked Git worktrees.',
       );
-      if (!forkDir.existsSync()) {
-        forkDir.createSync(recursive: true);
-      }
     }
 
-    versionDir.renameSync(newDir.path);
+    final destination = path.join(parent, sdkVersion);
+    if (FileSystemEntity.typeSync(destination, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      throw AppException(
+        'Cannot move ${source.path} to $destination because it already exists. '
+        'Check both SDKs before retrying.',
+      );
+    }
+    moveDirectoryExclusively(source.path, destination);
   }
 
   /// Determines if [configured] and [cached] versions should be considered

@@ -47,7 +47,9 @@ void main() {
       final alias = Link(p.join(createTempDir('alias_parent').path, 'alias'));
       try {
         alias.createSync(projectDir.path);
-      } on FileSystemException {
+      } on FileSystemException catch (error) {
+        if (!checkIfNeedsPrivilegePermission(error)) rethrow;
+        markTestSkipped('Windows symlink privileges required');
         return;
       }
 

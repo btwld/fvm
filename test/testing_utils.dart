@@ -40,8 +40,7 @@ class TestCommandRunner extends FvmCommandRunner {
 
   Future<int> runOrThrow(Iterable<String> args) async {
     final updatedArgs = args.skip(1).toList();
-    await runCommand(parse(updatedArgs));
-    return ExitCode.success.code;
+    return await runCommand(parse(updatedArgs)) ?? ExitCode.success.code;
   }
 }
 

@@ -270,11 +270,6 @@ void main() {
     });
 
     test('should handle file permission errors gracefully', () async {
-      // Skip on Windows where file permissions are different
-      if (Platform.isWindows) {
-        return;
-      }
-
       final testDir = tempDirs.create();
       // Create test project
       createPubspecYaml(testDir);
@@ -306,7 +301,7 @@ void main() {
         // Restore permissions for cleanup
         await Process.run('chmod', ['644', settingsFile.path]);
       }
-    });
+    }, skip: Platform.isWindows ? 'POSIX file permissions required' : false);
 
     test('should update workspace file when it exists', () async {
       final testDir = tempDirs.create();

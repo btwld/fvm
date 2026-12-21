@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:fvm/src/models/config_model.dart';
 import 'package:fvm/src/models/project_model.dart';
 import 'package:fvm/src/services/project_service.dart';
+import 'package:fvm/src/utils/which.dart';
 import 'package:fvm/src/workflows/setup_gitignore.workflow.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -143,11 +144,6 @@ void main() {
     });
 
     test('should handle file permission errors gracefully', () async {
-      // Skip on Windows where file permissions are different
-      if (Platform.isWindows) {
-        return;
-      }
-
       final testDir = tempDirs.create();
       // Create test project with a read-only .gitignore
       createPubspecYaml(testDir);
@@ -177,7 +173,7 @@ void main() {
         // Restore permissions for cleanup
         await Process.run('chmod', ['644', gitignore.path]);
       }
-    });
+    }, skip: Platform.isWindows ? 'POSIX file permissions required' : false);
 
     test('should handle non-existent parent directories correctly', () {
       final testDir = tempDirs.create();
@@ -243,10 +239,9 @@ void main() {
     });
 
     test('should work with git repositories', () async {
-      // Only run if git is available
-      final gitResult = await Process.run('git', ['--version']);
-      if (gitResult.exitCode != 0) {
-        return; // Skip if git is not available
+      if (which('git') == null) {
+        markTestSkipped('Git is not available in PATH');
+        return;
       }
 
       final testDir = tempDirs.create();
@@ -255,7 +250,9 @@ void main() {
       createProjectConfig(ProjectConfig(), testDir);
 
       // Initialize git repository
-      await Process.run('git', ['init'], workingDirectory: testDir.path);
+      final init =
+          await Process.run('git', ['init'], workingDirectory: testDir.path);
+      expect(init.exitCode, 0, reason: init.stderr.toString());
 
       final project = runner.context.get<ProjectService>().findAncestor(
             directory: testDir,

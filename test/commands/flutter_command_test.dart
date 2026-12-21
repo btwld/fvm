@@ -16,10 +16,7 @@ void main() {
   late TestCommandRunner testRunner;
   const channel = 'stable'; // Set your desired channel
 
-  // Setup that runs before the entire test suite
-  setUpAll(() async {
-    // Initialize the context for testing
-
+  setUp(() {
     testRunner = TestFactory.fastCommandRunner();
   });
 
@@ -170,8 +167,8 @@ void main() {
     test('Exec command', () async {
       final versionNumber = "3.10.5";
 
-      // Install specific version
-      await testRunner.run(['fvm', 'install', versionNumber, '--setup']);
+      // Pin the fixture so exec cannot fall back to Flutter on the host PATH.
+      await testRunner.runOrThrow(['fvm', 'use', versionNumber, '--force']);
       final cacheVersion = testRunner.context.get<CacheService>().getVersion(
             FlutterVersion.parse(versionNumber),
           );
@@ -186,6 +183,9 @@ void main() {
         '--version',
       ]);
       expect(exitCode, ExitCode.success.code);
+      final flutter =
+          testRunner.context.get<FlutterService>() as FakeFlutterService;
+      expect(flutter.runCalls.last.version, versionNumber);
 
       // Test usage error
       final usageExitCode = await testRunner.run(['fvm', 'exec']);

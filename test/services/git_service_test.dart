@@ -544,6 +544,42 @@ void main() {
       });
     }
 
+    test('preserves tag-only commits when migrating a release checkout',
+        () async {
+      final cache = p.join(tempDir.path, 'cache.git');
+      await runGitCommand(['clone', remoteDir.path, cache]);
+      Future<String> local(List<String> args) async =>
+          (await runGitCommand(args, workingDirectory: cache))
+              .stdout
+              .toString()
+              .trim();
+      final branch = await local(['branch', '--show-current']);
+      await local(['checkout', '--detach']);
+      await local([
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'release'
+      ]);
+      final head = await local(['rev-parse', 'HEAD']);
+      await local(['tag', 'release-only']);
+      await local(['checkout', branch]);
+      final git = serviceFor(cache);
+
+      // The remote has no copy of this release. Never drop it on refresh.
+      await expectLater(git.updateLocalMirror(), throwsA(isA<AppException>()));
+      await expectLater(git.removeLocalMirror(), throwsA(isA<AppException>()));
+      expect(await local(['rev-parse', 'refs/tags/release-only']), head);
+      await git.ensureBareCacheIfPresent();
+      await _expectHeadsTagsOnlyCache(cache);
+      expect(await local(['rev-parse', 'refs/tags/release-only']), head);
+      await local(['cat-file', '-e', '$head^{commit}']);
+    });
+
     test('keeps stale backups and similarly named directories during migration',
         () async {
       final cache = p.join(tempDir.path, 'cache.git');

@@ -434,7 +434,16 @@ class GitService extends ContextualService {
 
     final local = await git.run(
       'git',
-      args: ['rev-list', '--max-count=1', '--all', '--not', '--remotes=origin'],
+      // Release tags can outlive the upstream branch that contained them.
+      // Check tag identity against the replacement before the swap instead.
+      args: [
+        'rev-list',
+        '--max-count=1',
+        '--exclude=refs/tags/*',
+        '--all',
+        '--not',
+        '--remotes=origin'
+      ],
       workingDirectory: checkout.path,
     );
     return (local.stdout as String).isEmpty;
@@ -1099,9 +1108,48 @@ class GitService extends ContextualService {
     await _deleteDirectoryWithRetry(backupRoot, requireSuccess: false);
   }
 
-  Future<void> _prepareForCacheRemoval(Directory cache) async {
+  Future<Set<String>> _tagIdentities(Directory repository) async {
+    final result = await get<ProcessService>().run(
+      'git',
+      args: ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/tags'],
+      workingDirectory: repository.path,
+    );
+    return (result.stdout as String)
+        .split('\n')
+        .where((ref) => ref.isNotEmpty)
+        .toSet();
+  }
+
+  Future<void> _prepareForCacheRemoval(Directory cache,
+      {Directory? replacement}) async {
     if (!await _hasManagedCache(cache)) return;
     await _dissociateInstalledSdksFromGitCache();
+    // A dedicated legacy checkout may contain release commits reachable
+    // through tags only. A local rebuild copies those tags without a fetch.
+    if (!await _isBareRepository(cache.path)) {
+      if (replacement == null) {
+        final local = await get<ProcessService>().run(
+          'git',
+          args: [
+            'rev-list',
+            '--max-count=1',
+            '--tags',
+            '--not',
+            '--remotes=origin'
+          ],
+          workingDirectory: cache.path,
+        );
+        if ((local.stdout as String).isNotEmpty) {
+          throw AppException('Preserving tag-only commits in ${cache.path}.');
+        }
+      } else {
+        final tags = await _tagIdentities(replacement);
+        if (!tags.containsAll(await _tagIdentities(cache))) {
+          throw AppException(
+              'The replacement would lose tags from ${cache.path}.');
+        }
+      }
+    }
     // Repacking can take time. Git worktree operations do not hold FVM's lock.
     await _hasManagedCache(cache);
   }
@@ -1112,7 +1160,8 @@ class GitService extends ContextualService {
   }) async {
     try {
       // Recheck the target after the potentially long fetch.
-      await _prepareForCacheRemoval(Directory(targetPath));
+      await _prepareForCacheRemoval(Directory(targetPath),
+          replacement: replacementDir);
 
       await _atomicDirectorySwap(
         targetPath: targetPath,

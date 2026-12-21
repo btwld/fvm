@@ -1258,6 +1258,38 @@ class GitService extends ContextualService {
     }
   }
 
+  /// Bulk removal needs stronger evidence than a matching origin. A clean
+  /// index alone misses local branches, detached commits and stashes.
+  Future<bool> canRemoveSdk(CacheFlutterVersion version) async {
+    if (!await isManagedSdk(version)) return false;
+    final git = get<ProcessService>();
+    try {
+      final status = await git.run('git',
+          args: [
+            '--no-optional-locks',
+            'status',
+            '--porcelain',
+            '--untracked-files=normal',
+            '--ignore-submodules=none'
+          ],
+          workingDirectory: version.directory);
+      if ((status.stdout as String).isNotEmpty) return false;
+      final local = await git.run('git',
+          args: [
+            'rev-list',
+            '--max-count=1',
+            'HEAD',
+            '--all',
+            '--not',
+            '--remotes=origin'
+          ],
+          workingDirectory: version.directory);
+      return (local.stdout as String).isEmpty;
+    } on Exception {
+      return false;
+    }
+  }
+
   /// Verifies [path] is the root of a git working tree.
   ///
   /// Replaces the validation `GitDir.fromExisting` performed for the call

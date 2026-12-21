@@ -164,6 +164,7 @@ class ListCommand extends BaseFvmCommand {
     CacheProjectUsage? usage;
     try {
       usage = get<ProjectRegistryService>().calculateUsage(
+        installed: cacheVersions,
         includeCurrent: project,
       );
       if (usage.warning case final warning?) {

@@ -36,6 +36,7 @@ class ApiService extends ContextualService {
   }) async {
     final versions = await get<CacheService>().getAllVersions();
     final usage = get<ProjectRegistryService>().calculateUsage(
+      installed: versions,
       includeCurrent: get<ProjectService>().tryFindAncestor(),
     );
 

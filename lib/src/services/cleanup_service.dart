@@ -104,6 +104,7 @@ class CleanupService extends ContextualService {
     String? warning,
   }) _recommendations(List<CacheFlutterVersion> versions) {
     final usage = get<ProjectRegistryService>().calculateUsage(
+      installed: versions,
       includeCurrent: get<ProjectService>().tryFindAncestor(),
     );
     final upgrades = _patchUpgrades(versions, usage);
@@ -127,7 +128,7 @@ class CleanupService extends ContextualService {
     final removable = [
       for (final version in versions)
         if (recommendations.candidates.contains(version.nameWithAlias) &&
-            await get<GitService>().isManagedSdk(version))
+            await get<GitService>().canRemoveSdk(version))
           version.nameWithAlias,
     ]..sort();
 
@@ -145,7 +146,7 @@ class CleanupService extends ContextualService {
     final cache = get<CacheService>();
     final versions = await cache.getAllVersions();
     final version = versions.where((v) => v.nameWithAlias == name).firstOrNull;
-    if (version == null || !await get<GitService>().isManagedSdk(version)) {
+    if (version == null || !await get<GitService>().canRemoveSdk(version)) {
       return false;
     }
 

@@ -80,11 +80,16 @@ class CacheProjectUsage {
   /// Project roots whose pins could not be fully determined.
   final List<String> unreadableProjects;
 
+  /// Physical targets of indirect pins. Preserve their original names for
+  /// project counts and upgrade commands.
+  final Set<String> pinnedTargets;
+
   const CacheProjectUsage({
     required this.projectPaths,
     required this.projectReferencesByVersion,
     required this.globalVersion,
     this.unreadableProjects = const [],
+    this.pinnedTargets = const {},
   });
 
   /// An incomplete scan cannot prove that any SDK is unused.
@@ -110,6 +115,7 @@ class CacheProjectUsage {
   /// SDK counts as in use even when no project pins it.
   bool isUnused(String version) =>
       unreadableProjects.isEmpty &&
+      !pinnedTargets.contains(version) &&
       version != globalVersion &&
       countFor(version) == 0;
 

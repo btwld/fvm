@@ -13,6 +13,10 @@ class FakeGitService extends GitService {
   Future<bool> isManagedSdk(CacheFlutterVersion version) async =>
       managedSdkOverride ?? await super.isManagedSdk(version);
 
+  @override
+  Future<bool> canRemoveSdk(CacheFlutterVersion version) async =>
+      managedSdkOverride ?? await super.canRemoveSdk(version);
+
   int ensureBareCacheCalls = 0;
   int updateLocalMirrorCalls = 0;
   int removeLocalMirrorCalls = 0;

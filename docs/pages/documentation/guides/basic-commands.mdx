@@ -153,7 +153,11 @@ Patch upgrades include the project directory and exact `fvm use` command to
 run. FVM never applies them automatically. Cleanup lists the same unused
 SDK names as `fvm list`. The `(kept)` label marks recommended patch targets,
 custom SDKs and directories FVM cannot verify as managed Git checkouts.
-These SDKs stay in the cache even with `--remove-unused`.
+These SDKs stay in the cache even with `--remove-unused`. Cleanup also keeps
+the targets of linked pins, checkouts with tracked edits or untracked files
+reported by Git, and commits that are missing from the local origin-tracking
+refs. Git-ignored files such as generated build artifacts do not prevent
+removal. Check for files you want to keep before confirming.
 
 If FVM cannot read a registered project's configuration, cleanup hides
 unused recommendations and refuses removal. FVM checks each selected SDK

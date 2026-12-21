@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../models/cache_flutter_version_model.dart';
 import '../models/config_model.dart';
 import '../models/flutter_version_model.dart';
 import '../models/project_model.dart';
@@ -181,7 +182,9 @@ class ProjectRegistryService extends ContextualService {
   ///
   /// Throws [ProjectRegistryException] when the registry exists but cannot be
   /// read; callers decide whether that is fatal.
-  CacheProjectUsage calculateUsage({Project? includeCurrent}) {
+  CacheProjectUsage calculateUsage(
+      {Project? includeCurrent,
+      Iterable<CacheFlutterVersion> installed = const []}) {
     if (unreadableProject case final path?) {
       return CacheProjectUsage(
         projectPaths: const [],
@@ -195,14 +198,37 @@ class ProjectRegistryService extends ContextualService {
     final unreadable = <String>{};
     final referencesByVersion = <String, List<ProjectVersionReference>>{};
 
+    final targets = <String>{};
+    // Resolve links first. Comparing the filesystem entities also covers
+    // differently cased pins on case-insensitive volumes.
+    void protect(String pinPath) {
+      try {
+        final dir = Directory(pinPath);
+        // A valid project may pin a version that hasn't been installed.
+        if (!dir.existsSync() && !Link(pinPath).existsSync()) return;
+        final resolved = dir.resolveSymbolicLinksSync();
+        for (final sdk in installed) {
+          if (FileSystemEntity.identicalSync(resolved, sdk.directory)) {
+            targets.add(sdk.nameWithAlias);
+          }
+        }
+      } on FileSystemException {
+        unreadable.add(pinPath);
+      }
+    }
+
     void record(String path, ProjectConfig config) {
       paths.add(path);
       void add(String? value, {String? flavor}) {
         if (value == null) return;
         try {
-          final name = cache.installedNameOf(FlutterVersion.parse(value));
+          final version = FlutterVersion.parse(value);
+          final name = cache.installedNameOf(version);
           // A path outside the cache cannot match any installed SDK.
           if (name == null) return;
+          if (!referencesByVersion.containsKey(name)) {
+            protect(cache.getVersionCacheDir(version).path);
+          }
           referencesByVersion.putIfAbsent(name, () => []).add(
                 ProjectVersionReference(projectPath: path, flavor: flavor),
               );
@@ -232,11 +258,14 @@ class ProjectRegistryService extends ContextualService {
       }
     }
 
+    final global = cache.getGlobalVersion();
+    if (global != null) protect(context.globalCacheLink);
     return CacheProjectUsage(
+      pinnedTargets: targets,
       projectPaths: paths..sort(),
       unreadableProjects: unreadable.toList()..sort(),
       projectReferencesByVersion: referencesByVersion,
-      globalVersion: cache.getGlobalVersion(),
+      globalVersion: global,
     );
   }
 }

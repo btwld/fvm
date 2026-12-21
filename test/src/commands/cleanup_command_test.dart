@@ -4,6 +4,7 @@ import 'package:fvm/src/models/config_model.dart';
 import 'package:fvm/src/models/flutter_version_model.dart';
 import 'package:fvm/src/models/project_model.dart';
 import 'package:fvm/src/services/cache_service.dart';
+import 'package:fvm/src/services/cleanup_service.dart';
 import 'package:fvm/src/services/git_service.dart';
 import 'package:fvm/src/services/logger_service.dart';
 import 'package:fvm/src/services/project_registry_service.dart';
@@ -34,6 +35,28 @@ class _ChangingCache extends CacheService {
       setGlobal(getVersion(FlutterVersion.parse('stable'))!);
     }
   }
+}
+
+Future<void> _commit(String directory) async {
+  await runGitCommand(['add', '-A'], workingDirectory: directory);
+  await runGitCommand([
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.org',
+    'commit',
+    '-m',
+    'snapshot'
+  ], workingDirectory: directory);
+}
+
+Future<void> _trackedSdk(String directory, String origin) async {
+  await runGitCommand(['init', '--quiet'], workingDirectory: directory);
+  await runGitCommand(['remote', 'add', 'origin', origin],
+      workingDirectory: directory);
+  await _commit(directory);
+  await runGitCommand(['update-ref', 'refs/remotes/origin/stable', 'HEAD'],
+      workingDirectory: directory);
 }
 
 void main() {
@@ -215,21 +238,11 @@ void main() {
           Directory('${sdk.directory}/.git').deleteSync();
           continue;
         }
-        for (final args in [
-          ['init', '--quiet'],
-          [
-            'remote',
-            'add',
-            'origin',
+        await _trackedSdk(
+            sdk.directory,
             version == unrelated
                 ? 'https://example.invalid/other.git'
-                : context.flutterUrl
-          ],
-        ]) {
-          final result =
-              Process.runSync('git', args, workingDirectory: sdk.directory);
-          expect(result.exitCode, 0, reason: result.stderr.toString());
-        }
+                : context.flutterUrl);
       }
       final runner = TestFactory.fastCommandRunner(context: context);
 
@@ -242,6 +255,69 @@ void main() {
       expect(context.get<CacheService>().getVersion(unrelated), isNotNull);
       expect(context.get<CacheService>().getVersion(stable), isNull);
     });
+
+    for (final kind in ['edit', 'untracked', 'commit', 'stash']) {
+      test('keeps local work during cleanup: $kind', () async {
+        final context = TestFactory.fastContext();
+        final sdk = FakeFlutterSdkFixture.install(
+            context, FlutterVersion.parse('stable'));
+        await _trackedSdk(sdk.directory, context.flutterUrl);
+        final cleanup = context.get<CleanupService>();
+        expect((await cleanup.plan()).removable, contains('stable'));
+        final file =
+            File(kind == 'edit' ? sdk.flutterExec : '${sdk.directory}/notes');
+        file.writeAsStringSync('local');
+        if (kind == 'commit') await _commit(sdk.directory);
+        if (kind == 'stash') {
+          await runGitCommand([
+            '-c',
+            'user.name=Test',
+            '-c',
+            'user.email=test@example.org',
+            'stash',
+            'push',
+            '-u'
+          ], workingDirectory: sdk.directory);
+        }
+        expect((await cleanup.plan()).removable, isEmpty);
+        expect(await cleanup.removeIfUnused('stable'), isFalse);
+        expect(Directory(sdk.directory).existsSync(), isTrue);
+      });
+    }
+
+    for (final kind in ['project', 'flavor', 'global', 'case']) {
+      test('protects a pin through an alias: $kind', () async {
+        final context = TestFactory.fastContext();
+        final sdk = FakeFlutterSdkFixture.install(
+            context, FlutterVersion.parse('stable'));
+        await _trackedSdk(sdk.directory, context.flutterUrl);
+        final name = kind == 'case' ? 'STABLE' : 'custom_link';
+        final alias = '${context.versionsCachePath}/$name';
+        if (kind == 'case') {
+          if (!Directory(alias).existsSync()) {
+            markTestSkipped('Case-sensitive volume');
+            return;
+          }
+        } else {
+          Link(alias).createSync(sdk.directory);
+        }
+        if (kind == 'global' || kind == 'case') {
+          Link(context.globalCacheLink).createSync(alias);
+        } else {
+          final dir = createConfiguredProject(
+              name: 'alias',
+              flutter: kind == 'flavor' ? 'beta' : name,
+              flavors: kind == 'flavor' ? {'dev': name} : {});
+          context
+              .get<ProjectRegistryService>()
+              .track(Project.loadFromDirectory(dir));
+        }
+        final cleanup = context.get<CleanupService>();
+        expect((await cleanup.plan()).unused, isNot(contains('stable')));
+        expect(await cleanup.removeIfUnused('stable'), isFalse);
+        expect(Directory(alias).existsSync(), isTrue);
+      });
+    }
 
     test('stops when a config breaks during confirmation', () async {
       final project = Project.loadFromDirectory(

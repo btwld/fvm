@@ -961,8 +961,17 @@ class GitService extends ContextualService {
     final cachePath = _resolvedCachePath();
     Future<void> inspect(Directory parent,
         {bool fork = false, bool recovery = false}) async {
-      for (final slot
-          in parent.listSync(followLinks: false).whereType<Directory>()) {
+      final List<FileSystemEntity> entries;
+      try {
+        entries = parent.listSync(followLinks: false);
+      } on PathNotFoundException {
+        // Before the first install there is no versions directory. Windows
+        // reports a wildcard in the error path, so use the directory passed
+        // to listSync. A nested disappearance is an incomplete scan.
+        if (parent == root) return;
+        rethrow;
+      }
+      for (final slot in entries.whereType<Directory>()) {
         if (!recovery &&
             path.basename(slot.path).startsWith('.fvm-recovery-')) {
           await inspect(slot, recovery: true);
@@ -988,11 +997,7 @@ class GitService extends ContextualService {
       if (Link(root.path).existsSync()) {
         throw FileSystemException('Linked versions directory', root.path);
       }
-      try {
-        await inspect(root);
-      } on PathNotFoundException catch (error) {
-        if (!path.equals(error.path ?? '', root.path)) rethrow;
-      }
+      await inspect(root);
     } on FileSystemException catch (error) {
       throw GitCacheDependentSdkRemovalException(
         'Unable to check SDK dependencies. Kept the Git cache. $error',

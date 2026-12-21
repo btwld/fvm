@@ -16,6 +16,12 @@ abstract class BaseFvmCommand extends Command<int> {
 
   T get<T extends Contextual>() => context.get();
 
+  void validateVersionArguments() {
+    if (argResults!.rest.length > 1) {
+      usageException('Expected at most one Flutter SDK version.');
+    }
+  }
+
   @override
   String get invocation => 'fvm $name';
 

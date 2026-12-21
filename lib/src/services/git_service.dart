@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -861,18 +862,36 @@ class GitService extends ContextualService {
     alternatesFile.writeAsStringSync('${lines.join('\n')}\n');
   }
 
-  Future<bool> _dissociateVersionFromGitCache(
+  Future<void> _dissociateVersionFromGitCache(
     CacheFlutterVersion version,
     String cachePath,
   ) async {
     final alternatesFile = File(
       path.join(version.directory, '.git', 'objects', 'info', 'alternates'),
     );
-    if (!alternatesFile.existsSync()) return true;
-
-    var originalLines = <String>[];
+    List<int>? restoreBytes;
     try {
-      originalLines = alternatesFile.readAsLinesSync();
+      final type = FileSystemEntity.typeSync(
+        alternatesFile.path,
+        followLinks: false,
+      );
+      if (type != FileSystemEntityType.file &&
+          type != FileSystemEntityType.notFound) {
+        throw FileSystemException(
+          'Expected a regular file',
+          alternatesFile.path,
+        );
+      }
+
+      // typeSync also returns notFound when a parent is inaccessible.
+      // Only a missing file is safe to skip.
+      final List<int> original;
+      try {
+        original = alternatesFile.readAsBytesSync();
+      } on PathNotFoundException {
+        return;
+      }
+      final originalLines = const LineSplitter().convert(utf8.decode(original));
       final retainedLines = <String>[];
       var hasFvmOwnedAlternate = false;
 
@@ -885,73 +904,44 @@ class GitService extends ContextualService {
         if (_isWithinResolvedCachePath(resolvedAlternate, cachePath)) {
           hasFvmOwnedAlternate = true;
         } else {
-          retainedLines.add(trimmed);
+          retainedLines.add(line);
         }
       }
 
-      if (!hasFvmOwnedAlternate) return true;
+      if (!hasFvmOwnedAlternate) return;
 
+      await verifyWorkingTreeRoot(version.directory);
       await get<ProcessService>().run(
         'git',
         args: ['repack', '-a'],
         workingDirectory: version.directory,
       );
 
+      // Nothing needs restoring if the read or repack failed.
+      restoreBytes = original;
       _writeAlternateLines(alternatesFile, retainedLines);
 
       await _validateGitCache(Directory(version.directory));
 
       logger.info('Dissociated ${version.name} from local git cache.');
-
-      return true;
-    } catch (error) {
-      if (originalLines.isNotEmpty) {
+    } catch (error, stackTrace) {
+      if (restoreBytes != null) {
         try {
-          alternatesFile.parent.createSync(recursive: true);
-          alternatesFile.writeAsStringSync('${originalLines.join('\n')}\n');
+          alternatesFile.writeAsBytesSync(restoreBytes);
         } catch (restoreError) {
           logger.warn(
             'Unable to restore alternates for ${version.name}: $restoreError',
           );
         }
       }
-      logger.warn(
-        'Unable to dissociate ${version.name} from local git cache: $error',
+      Error.throwWithStackTrace(
+        GitCacheDependentSdkRemovalException(
+          'Unable to detach Flutter SDK ${version.nameWithAlias} from the '
+          'local git cache. Kept both the SDK and the cache. '
+          'Check ${version.directory} before retrying. Error: $error',
+        ),
+        stackTrace,
       );
-
-      return false;
-    }
-  }
-
-  Future<void> _removeGitCacheDependentSdks(
-    List<CacheFlutterVersion> versions,
-  ) async {
-    if (versions.isEmpty) return;
-
-    final names = versions.map((version) => version.nameWithAlias).join(', ');
-    logger.warn(
-      'Removing cached Flutter SDKs that could not be dissociated from '
-      'the local git cache: $names',
-    );
-
-    final cacheService = get<CacheService>();
-    for (final version in versions) {
-      try {
-        await cacheService.remove(version);
-        logger.warn(
-          'Removed cached Flutter SDK ${version.nameWithAlias} because it '
-          'still depended on the local git cache.',
-        );
-      } catch (error, stackTrace) {
-        Error.throwWithStackTrace(
-          GitCacheDependentSdkRemovalException(
-            'Unable to remove cached Flutter SDK ${version.nameWithAlias} '
-            'after git cache dissociation failed. The local git cache was not '
-            'replaced. Error: $error',
-          ),
-          stackTrace,
-        );
-      }
     }
   }
 
@@ -960,18 +950,9 @@ class GitService extends ContextualService {
     if (versions.isEmpty) return;
 
     final cachePath = _resolvedCachePath();
-    final dependentVersions = <CacheFlutterVersion>[];
     for (final version in versions) {
-      final dissociated = await _dissociateVersionFromGitCache(
-        version,
-        cachePath,
-      );
-      if (!dissociated) {
-        dependentVersions.add(version);
-      }
+      await _dissociateVersionFromGitCache(version, cachePath);
     }
-
-    await _removeGitCacheDependentSdks(dependentVersions);
   }
 
   Future<void> _syncGitCacheWithRemote(Directory gitCacheDir) async {

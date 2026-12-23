@@ -476,7 +476,7 @@ void main() {
       await runGitCommand(['clone', '--bare', remoteDir.path, cache]);
       final registration =
           File(p.join(cache, 'worktrees', 'offline', 'gitdir'));
-      final git = GitService(FvmContext.create(
+      final context = FvmContext.create(
         isTest: true,
         configOverrides: AppConfig(
           cachePath: p.join(tempDir.path, '.fvm'),
@@ -492,7 +492,20 @@ void main() {
             return CacheService(ctx);
           },
         },
-      ));
+      );
+      // The cache scan now opens CacheService only for a dependent SDK.
+      final sdk = Directory(p.join(context.versionsCachePath, 'beta'));
+      sdk.parent.createSync(recursive: true);
+      await runGitCommand([
+        'clone',
+        '--reference',
+        cache,
+        remoteDir.path,
+        sdk.path,
+      ]);
+      File(p.join(sdk.path, 'version')).writeAsStringSync('beta');
+      final git = GitService(context);
+      expect(registration.existsSync(), isFalse);
       await expectLater(git.removeLocalMirror(), throwsA(isA<AppException>()));
       expect(registration.readAsStringSync(), 'offline/.git');
     });

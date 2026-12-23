@@ -215,6 +215,9 @@ class FvmContext with FvmContextMappable {
     return kCiEnvironmentVariables.any(environment.containsKey);
   }
 
+  /// Whether the caller explicitly requested non-interactive operation.
+  bool get skipInputRequested => _skipInput;
+
   @MappableField()
   bool get skipInput => isCI || _skipInput || !stdinHasTerminal;
 

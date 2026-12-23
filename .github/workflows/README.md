@@ -10,7 +10,7 @@ smoke jobs remain paused to limit compute usage.
 
 ## Draft pull requests
 
-`test.yml`, `test-install.yml`, and `test-docs.yml` are the workflows with a
+`test.yml`, `test-install.yml`, `test-docs.yml`, and `test-docker.yml` use the
 `pull_request` trigger. Each listens for `opened`, `synchronize`, `reopened`,
 and `ready_for_review`. Every job in those workflows is skipped while
 `github.event.pull_request.draft` is true, including scope selection and
@@ -38,7 +38,7 @@ longer required.
    - 📦 pub.dev
    - 🐧 GitHub Linux binaries
    - Uses cli_pkg's `pkg-github-release` to create GitHub release from CHANGELOG
-3. **Deploy** - Docker runs after the core release. Native jobs require a `v*` tag push.
+3. **Deploy** - Docker requires a verified CLI release tag and a successful core release. Native jobs require a `v*` tag push.
    - 🍎 GitHub macOS binaries + Homebrew
    - 🪟 GitHub Windows binaries + Chocolatey
    - 🐳 Docker Hub
@@ -88,6 +88,18 @@ longer required.
 **Purpose**: Run all tests and quality checks  
 **Used by**: Other workflows for validation before deployment
 
+### `test-docker.yml`
+
+CLI, dependency and Docker changes trigger a read-only build. The job checks
+the complete OCI index, then runs both the Linux AMD64 and ARM64 binaries
+offline. The image platforms, executable architectures and CLI versions must agree.
+
+On a CLI release tag, `release.yml` calls the same workflow from the tagged commit.
+The publishing job checks the same-run archive checksum and index digest before
+login, copies the complete index to the version tag, and verifies its remote digest.
+A conflicting existing tag fails the job. A matching digest makes a retry a no-op.
+Pull request archives are never published.
+
 ### `test-install.yml` 
 **Trigger**: Push and non-draft pull request when install scripts change, plus manual dispatch  
 **Purpose**: Test FVM installation across different platforms
@@ -95,7 +107,7 @@ longer required.
 ## Standalone Deploy Workflows
 
 ### Platform-Specific Deploy Workflows
-- `deploy_docker.yml` - Standalone Docker deployment
+- `deploy_docker.yml` - Manual promotion of an approved Docker release to `latest`
 - `deploy_homebrew.yml` - Standalone Homebrew updates  
 - `deploy_macos.yml` - Standalone macOS deployment
 - `deploy_windows.yml` - Standalone Windows deployment
@@ -139,7 +151,14 @@ longer required.
 
 ### ⚡ Emergency Release (Alternative)
 
-For Docker-only updates, use `deploy_docker.yml`. Retry failed native jobs from the original CLI tag run. The standalone native deployment workflows remain paused.
+Run `deploy_docker.yml` on the default branch to move `latest`. Supply the
+`v`-prefixed tag and the `sha256:` index digest from the successful Docker release
+job summary. To roll back, promote a previous verified release the same way.
+The job records the old digest before promotion and attempts to restore it
+on failure if the new digest is live. If the job is interrupted, verify the
+current tag against the recorded digest before retrying.
+
+Retry failed native jobs from the original CLI tag run. The standalone native deployment workflows remain paused.
 
 ## Version Management
 

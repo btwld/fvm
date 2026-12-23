@@ -115,7 +115,14 @@ def _run(args):
 
         # The harness pauses after reporting an exit, so the terminal can be
         # checked while the process is still alive.
-        restored = termios.tcgetattr(master_fd) == original_mode
+        current_mode = termios.tcgetattr(master_fd)
+        if sys.platform == "darwin":
+            # PENDIN is transient kernel state (pending input to retype).
+            # macOS can set it when leaving raw mode. Compare every setting,
+            # including ECHO, ICANON, ISIG and the control characters.
+            for mode in (original_mode, current_mode):
+                mode[3] &= ~termios.PENDIN
+        restored = current_mode == original_mode
 
         deadline = time.monotonic() + 10
         while not reaped and time.monotonic() < deadline:

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../models/cache_flutter_version_model.dart';
 import '../models/config_model.dart';
 import '../models/flutter_version_model.dart';
 import '../models/project_model.dart';
@@ -14,7 +15,11 @@ import 'cache_service.dart';
 /// Records the project roots FVM has seen for this cache, so `fvm list` can
 /// tell which cached SDKs no known project pins.
 class ProjectRegistryService extends ContextualService {
-  const ProjectRegistryService(super.context);
+  /// A failed startup read can leave the command viewing a fallback cache.
+  /// Keep that cache read-only for the entire run, even after a repair.
+  final String? unreadableProject;
+
+  const ProjectRegistryService(super.context, {this.unreadableProject});
 
   /// Canonical absolute identity for a project root, so the same project
   /// reached through a symlink or a relative path records only one entry.
@@ -35,12 +40,13 @@ class ProjectRegistryService extends ContextualService {
 
   List<String> _readPaths() {
     final file = File(_registryPath);
-    if (!file.existsSync()) return const [];
-
     final String contents;
     try {
       contents = file.readAsStringSync();
     } on FileSystemException catch (error, stackTrace) {
+      if (error is PathNotFoundException && !Link(file.path).existsSync()) {
+        return const [];
+      }
       Error.throwWithStackTrace(
         ProjectRegistryException(
           'Unable to read project registry at $_registryPath: ${error.message}',
@@ -81,57 +87,19 @@ class ProjectRegistryService extends ContextualService {
     }
   }
 
-  /// The live config of the project at [path], or null when the directory is
-  /// gone or no longer an FVM project.
+  /// Only a missing config is stale. A failed read may hide a live pin.
   ///
   /// The bare catch handles `.fvmrc` JSON of the wrong shape. An array, for
   /// example, makes `ProjectConfig.fromMap` throw a `TypeError`, which
   /// `on Exception` would let escape.
-  ProjectConfig? _configAt(String path) {
+  ({ProjectConfig? config, bool unreadable}) _configAt(String path) {
     try {
-      final root = Directory(path);
-      if (!root.existsSync()) return null;
-
-      return ProjectConfig.loadFromDirectory(root);
+      final config =
+          ProjectConfig.loadFromDirectory(Directory(path), strict: true);
+      return (config: config, unreadable: false);
     } catch (_) {
-      return null;
+      return (config: null, unreadable: true);
     }
-  }
-
-  /// The installed SDK names [config] pins, as its Flutter version or through
-  /// a flavor.
-  ///
-  /// Names come from [CacheService.installedNameOf] so they match what the
-  /// cache actually stores. A pin is skipped when it cannot be parsed or
-  /// resolves outside the cache directory, since it can never match an
-  /// installed SDK either.
-  List<({String? flavor, String version})> _versionReferencesOf(
-    ProjectConfig config,
-  ) {
-    final cache = get<CacheService>();
-    final references = <({String? flavor, String version})>[];
-
-    void add(String? value, {String? flavor}) {
-      if (value == null) return;
-      try {
-        final name = cache.installedNameOf(FlutterVersion.parse(value));
-        if (name != null) references.add((flavor: flavor, version: name));
-      } on FormatException {
-        // Not a version FVM can parse.
-      } on AppException {
-        // Resolves outside the cache directory.
-      }
-    }
-
-    add(config.flutter);
-    final flavors = config.flavors;
-    if (flavors != null) {
-      for (final entry in flavors.entries) {
-        add(entry.value, flavor: entry.key);
-      }
-    }
-
-    return references;
   }
 
   /// Tries briefly to acquire the registry lock.
@@ -191,10 +159,10 @@ class ProjectRegistryService extends ContextualService {
       final canonical = _canonicalize(project.path);
       _withRegistryLock(() {
         final known = _readPaths();
-        final active = [
-          for (final path in known)
-            if (_configAt(path) != null) path,
-        ];
+        final active = known.where((path) {
+          final result = _configAt(path);
+          return result.config != null || result.unreadable;
+        }).toList();
         final alreadyKnown = active.any((path) => p.equals(path, canonical));
         if (alreadyKnown && active.length == known.length) return;
         if (!alreadyKnown) active.add(canonical);
@@ -214,24 +182,70 @@ class ProjectRegistryService extends ContextualService {
   ///
   /// Throws [ProjectRegistryException] when the registry exists but cannot be
   /// read; callers decide whether that is fatal.
-  CacheProjectUsage calculateUsage({Project? includeCurrent}) {
+  CacheProjectUsage calculateUsage(
+      {Project? includeCurrent,
+      Iterable<CacheFlutterVersion> installed = const []}) {
+    if (unreadableProject case final path?) {
+      return CacheProjectUsage(
+        projectPaths: const [],
+        projectReferencesByVersion: const {},
+        globalVersion: null,
+        unreadableProjects: [path],
+      );
+    }
+    final cache = get<CacheService>();
     final paths = <String>[];
+    final unreadable = <String>{};
     final referencesByVersion = <String, List<ProjectVersionReference>>{};
 
-    void record(String path, ProjectConfig config) {
-      paths.add(path);
-      for (final reference in _versionReferencesOf(config)) {
-        referencesByVersion.putIfAbsent(reference.version, () => []).add(
-              ProjectVersionReference(
-                projectPath: path,
-                flavor: reference.flavor,
-              ),
-            );
+    final targets = <String>{};
+    // Resolve links first. Comparing the filesystem entities also covers
+    // differently cased pins on case-insensitive volumes.
+    void protect(String pinPath) {
+      try {
+        final dir = Directory(pinPath);
+        // A valid project may pin a version that hasn't been installed.
+        if (!dir.existsSync() && !Link(pinPath).existsSync()) return;
+        final resolved = dir.resolveSymbolicLinksSync();
+        for (final sdk in installed) {
+          if (FileSystemEntity.identicalSync(resolved, sdk.directory)) {
+            targets.add(sdk.nameWithAlias);
+          }
+        }
+      } on FileSystemException {
+        unreadable.add(pinPath);
       }
     }
 
+    void record(String path, ProjectConfig config) {
+      paths.add(path);
+      void add(String? value, {String? flavor}) {
+        if (value == null) return;
+        try {
+          final version = FlutterVersion.parse(value);
+          final name = cache.installedNameOf(version);
+          // A path outside the cache cannot match any installed SDK.
+          if (name == null) return;
+          if (!referencesByVersion.containsKey(name)) {
+            protect(cache.getVersionCacheDir(version).path);
+          }
+          referencesByVersion.putIfAbsent(name, () => []).add(
+                ProjectVersionReference(projectPath: path, flavor: flavor),
+              );
+        } on FormatException {
+          // Keep counting valid flavor pins, but don't infer non-use.
+          unreadable.add(path);
+        }
+      }
+
+      add(config.flutter);
+      config.flavors
+          ?.forEach((flavor, version) => add(version, flavor: flavor));
+    }
+
     for (final path in _readPaths()) {
-      final config = _configAt(path);
+      final (:config, unreadable: failed) = _configAt(path);
+      if (failed) unreadable.add(path);
       if (config != null) record(path, config);
     }
 
@@ -244,10 +258,14 @@ class ProjectRegistryService extends ContextualService {
       }
     }
 
+    final global = cache.getGlobalVersion();
+    if (global != null) protect(context.globalCacheLink);
     return CacheProjectUsage(
+      pinnedTargets: targets,
       projectPaths: paths..sort(),
+      unreadableProjects: unreadable.toList()..sort(),
       projectReferencesByVersion: referencesByVersion,
-      globalVersion: get<CacheService>().getGlobalVersion(),
+      globalVersion: global,
     );
   }
 }

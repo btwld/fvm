@@ -2,22 +2,22 @@
 
 ## Hosted runner policy
 
-Automated checks run on Linux to limit compute usage. Maintainers can also
-run the CLI and `fvm_mcp` checks on macOS and Windows by selecting **native**
-in a manual **Test CLI** run or running
-`gh workflow run test.yml --ref <branch> -f native=true`. This adds both
-platforms to the normal Linux checks for that run only. It also runs the
-SDK-tagged tests on a separate Linux runner. That job installs Flutter first
-and fails if either executable is missing. It runs one test file at a time
-because the SDK tests share a Git mirror.
+FVM CLI version tag pushes publish macOS and Windows downloads and update
+Homebrew and Chocolatey after the core release succeeds. Manual dispatches
+of the release workflow skip those two platform jobs. Standalone macOS,
+Windows, Homebrew and ARM64 smoke jobs remain paused.
 
-macOS and Windows deployments, Homebrew updates, and ARM64 smoke jobs are
-paused. FVM MCP releases build Linux archives only. Restore the platform
-jobs before promising new macOS or Windows release assets.
+Regular CLI tests and MCP releases run on Linux. The MCP compatibility
+matrix also exercises Windows on MCP and workflow changes or a manual run.
+To test the full CLI and MCP packages on macOS and Windows, select **native**
+in a manual **Test CLI** run or use
+`gh workflow run test.yml --ref <branch> -f native=true`. This also runs the
+SDK-tagged tests on a separate Linux runner. The job installs Flutter and
+runs one test file at a time because those tests share a Git mirror.
 
 ## Draft pull requests
 
-`test.yml`, `test-install.yml`, and `test-docs.yml` are the workflows with a
+`test.yml`, `test-install.yml`, `test-docs.yml`, and `test-docker.yml` use the
 `pull_request` trigger. Each listens for `opened`, `synchronize`, `reopened`,
 and `ready_for_review`. Every job in those workflows is skipped while
 `github.event.pull_request.draft` is true, including scope selection and
@@ -45,16 +45,16 @@ longer required.
    - 📦 pub.dev
    - 🐧 GitHub Linux binaries
    - Uses cli_pkg's `pkg-github-release` to create GitHub release from CHANGELOG
-3. **Deploy** - Platform jobs are retained, with macOS and Windows paused:
+3. **Deploy** - Docker requires a verified CLI release tag and a successful core release. Native jobs require a `v*` tag push.
    - 🍎 GitHub macOS binaries + Homebrew
    - 🪟 GitHub Windows binaries + Chocolatey
    - 🐳 Docker Hub
 
 > Release Grinder tasks now live in `tool/release_tool` and require Dart SDK ≥ 3.8.
 > Run release commands from that directory (e.g. `cd tool/release_tool && dart pub get && dart run grinder pkg-github-release`).
-> CI pins this toolchain via the `RELEASE_DART_SDK` environment variable (currently `3.9.0`,
-> aligned with our Homebrew formula) while the rest of the repo targets the
-> lower (`>=3.6.0`) constraint for everyday development.
+> CI pins the release toolchain via `RELEASE_DART_SDK` (currently `3.9.0`).
+> The [Homebrew formula](https://github.com/btwld/homebrew-fvm/blob/master/fvm.rb)
+> pins its own SDK to compile the CLI from source.
 
 **Usage**:
 1. Update `pubspec.yaml` version
@@ -63,7 +63,7 @@ longer required.
 4. Commit changes
 5. Tag with `v` prefix: `git tag v4.0.0-beta.3`
 6. Push tag: `git push origin v4.0.0-beta.3`
-7. Linux and Docker deployment run automatically; macOS and Windows are paused.
+7. Verify Linux, macOS and Windows downloads, pub.dev, Docker, Homebrew and Chocolatey.
 
 ### `release-fvm-mcp.yml`
 **Trigger**: Git tag push with `fvm-mcp-v*` pattern + manual dispatch  
@@ -109,6 +109,18 @@ dart test test/ensure_build_test.dart
 The last command regenerates the mappers and `lib/src/version.dart`.
 Review and commit any generated changes alongside their source changes.
 
+### `test-docker.yml`
+
+CLI, dependency and Docker changes trigger a read-only build. The job checks
+the complete OCI index, then runs both the Linux AMD64 and ARM64 binaries
+offline. The image platforms, executable architectures and CLI versions must agree.
+
+On a CLI release tag, `release.yml` calls the same workflow from the tagged commit.
+The publishing job checks the same-run archive checksum and index digest before
+login, copies the complete index to the version tag, and verifies its remote digest.
+A conflicting existing tag fails the job. A matching digest makes a retry a no-op.
+Pull request archives are never published.
+
 ### `test-install.yml` 
 **Trigger**: Push and non-draft pull request when install scripts change, plus manual dispatch  
 **Purpose**: Test FVM installation across different platforms
@@ -116,7 +128,7 @@ Review and commit any generated changes alongside their source changes.
 ## Standalone Deploy Workflows
 
 ### Platform-Specific Deploy Workflows
-- `deploy_docker.yml` - Standalone Docker deployment
+- `deploy_docker.yml` - Manual promotion of an approved Docker release to `latest`
 - `deploy_homebrew.yml` - Standalone Homebrew updates  
 - `deploy_macos.yml` - Standalone macOS deployment
 - `deploy_windows.yml` - Standalone Windows deployment
@@ -139,7 +151,7 @@ Review and commit any generated changes alongside their source changes.
    - `release.yml` triggers automatically on tag push
    - cli_pkg creates GitHub release from CHANGELOG content
    - Monitor progress in [Actions](https://github.com/btwld/fvm/actions)
-   - Linux and Docker deploy; macOS and Windows deployments are paused
+   - Confirm that both native jobs have uploaded their archives before announcing the release
 
 ### 🧩 FVM MCP Release (Standalone)
 
@@ -160,11 +172,14 @@ Review and commit any generated changes alongside their source changes.
 
 ### ⚡ Emergency Release (Alternative)
 
-For hotfixes or platform-specific urgent updates, use individual platform workflows:
+Run `deploy_docker.yml` on the default branch to move `latest`. Supply the
+`v`-prefixed tag and the `sha256:` index digest from the successful Docker release
+job summary. To roll back, promote a previous verified release the same way.
+The job records the old digest before promotion and attempts to restore it
+on failure if the new digest is live. If the job is interrupted, verify the
+current tag against the recorded digest before retrying.
 
-- Manual dispatch `deploy_homebrew.yml` for Homebrew-only updates
-- Manual dispatch `deploy_docker.yml` for Docker-only updates
-- Manual dispatch individual platform workflows as needed
+Retry failed native jobs from the original CLI tag run. The standalone native deployment workflows remain paused.
 
 ## Version Management
 

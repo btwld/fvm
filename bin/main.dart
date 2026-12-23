@@ -8,7 +8,16 @@ import 'package:fvm/src/utils/context.dart';
 Future<void> main(List<String> args) async {
   final updatableArgs = [...args];
   final skipInput = updatableArgs.remove('--fvm-skip-input');
-  final controller = FvmContext.create(skipInput: skipInput);
+  final command = updatableArgs.skipWhile((arg) => arg == '--verbose').toList();
+  final controller = FvmContext.create(
+    skipInput: skipInput,
+    allowCacheListingOnConfigError: switch (command) {
+      ['list' || 'ls' || 'cleanup', ...] ||
+      ['api', 'list' || 'cleanup', ...] =>
+        true,
+      _ => false,
+    },
+  );
 
   await _flushThenExit(await FvmCommandRunner(controller).run(updatableArgs));
 }

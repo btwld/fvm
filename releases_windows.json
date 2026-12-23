@@ -3,9 +3,19 @@
   "current_release": {
     "beta": "b351702df555f55bce10eee760f8384477644750",
     "dev": "13a2fb10b838971ce211230f8ffdd094c14af02c",
-    "stable": "493b58a7f990b9f69491a0116208c713946ece77"
+    "stable": "fd84ba6db81a704a5cc59ea539c3ecc244c930b3"
   },
   "releases": [
+    {
+      "hash": "fd84ba6db81a704a5cc59ea539c3ecc244c930b3",
+      "channel": "stable",
+      "version": "3.50.4",
+      "dart_sdk_version": "3.14.4",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-21T22:07:13.402813Z",
+      "archive": "stable/windows/flutter_windows_3.50.4-stable.zip",
+      "sha256": "e0a7cffff696d6ecb906d4d67b1366a2b35889927f833c47aa994266693bece2"
+    },
     {
       "hash": "b351702df555f55bce10eee760f8384477644750",
       "channel": "beta",

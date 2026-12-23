@@ -90,8 +90,7 @@ class APIContextCommand extends APISubCommand<GetContextResponse> {
   final name = 'context';
 
   @override
-  final description =
-      'Returns FVM environment and configuration information as JSON';
+  final description = 'Returns selected FVM settings and local paths as JSON';
 
   APIContextCommand(super.controller);
 

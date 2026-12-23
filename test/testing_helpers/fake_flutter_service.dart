@@ -120,6 +120,7 @@ class FakeFlutterService extends FlutterService {
     CacheFlutterVersion version, {
     bool throwOnError = false,
     bool? echoOutput,
+    bool isProjectCommand = false,
   }) async {
     runCalls.add((cmd: cmd, args: args, version: version.name));
 

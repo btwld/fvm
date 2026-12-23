@@ -44,8 +44,13 @@ Future<void> main() async {
     return;
   }
 
+  _testCtrlC('');
+  _testCtrlC('pid');
+}
+
+void _testCtrlC(String target) {
   test(
-    'waits for child cleanup before exiting after terminal SIGINT',
+    'waits for cleanup after one terminal SIGINT (FVM_SIGNAL_TARGET=$target)',
     () async {
       final repositoryRoot = Directory.current.path;
       final result = await Process.run(
@@ -71,6 +76,7 @@ Future<void> main() async {
           repositoryRoot,
         ],
         workingDirectory: repositoryRoot,
+        environment: {'FVM_SIGNAL_TARGET': target},
       );
 
       expect(
@@ -81,6 +87,7 @@ Future<void> main() async {
 
       final report =
           jsonDecode(result.stdout as String) as Map<String, dynamic>;
+      expect(report['signalCount'], 1);
       expect(report['forceExitAfterCleanup'], isTrue);
       expect(report['childRestoredTerminal'], isTrue);
       expect(report['childGone'], isTrue);
@@ -148,6 +155,7 @@ Future<void> _runParent() async {
 Future<void> _runChild() async {
   final interrupted = Completer<void>();
   final subscription = ProcessSignal.sigint.watch().listen((_) {
+    stdout.writeln('${_markerPrefix}CHILD_SIGINT');
     if (!interrupted.isCompleted) interrupted.complete();
   });
 
@@ -156,7 +164,6 @@ Future<void> _runChild() async {
     await stdout.flush();
     await interrupted.future;
 
-    stdout.writeln('${_markerPrefix}CHILD_SIGINT');
     await stdout.flush();
     await Future<void>.delayed(const Duration(milliseconds: 250));
 

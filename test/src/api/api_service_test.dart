@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fvm/fvm.dart';
@@ -27,12 +28,70 @@ void main() {
   });
 
   group('getContext', () {
-    test('returns context wrapped in response object', () {
-      // Execute
-      final result = context.get<ApiService>().getContext();
+    FvmContext isolatedContext(AppConfig config) => FvmContext.raw(
+          debugLabel: 'private-label',
+          workingDirectory: 'project',
+          config: config,
+          appConfigPath: 'settings',
+          environment: const {'CI': 'true', 'TOKEN': 'private-token'},
+          generators: {},
+        );
 
-      // Verify
-      expect(result, isA<GetContextResponse>());
+    test('compact and pretty JSON expose only the public fields', () {
+      final isolated = isolatedContext(
+        AppConfig(
+          cachePath: 'cache',
+          flutterUrl: 'https://private-user@example.com/flutter.git',
+          lastUpdateCheck: DateTime.utc(2026),
+          forks: {
+            const FlutterFork(
+                name: 'private-fork', url: 'git@example.com:sdk.git'),
+          },
+        ),
+      );
+      final response = ApiService(isolated).getContext();
+      final expected = {
+        'context': {
+          'fvmVersion': isolated.fvmVersion,
+          'workingDirectory': 'project',
+          'fvmDir': 'cache',
+          'gitCachePath': isolated.gitCachePath,
+          'globalCacheLink': isolated.globalCacheLink,
+          'globalCacheBinPath': isolated.globalCacheBinPath,
+          'versionsCachePath': isolated.versionsCachePath,
+          'projectsRegistryPath': isolated.projectsRegistryPath,
+          'appConfigPath': 'settings',
+          'isTest': false,
+          'gitCache': false,
+          'runPubGetOnSdkChanges': true,
+          'lastUpdateCheck': '2026-01-01T00:00:00.000Z',
+          'updateCheckDisabled': false,
+          'privilegedAccess': true,
+          'isCI': true,
+          'skipInputRequested': false,
+          'skipInput': true,
+          'stdinHasTerminal': true,
+          'logLevel': 'info',
+        },
+      };
+
+      for (final json in [response.toJson(), response.toPrettyJson()]) {
+        expect(jsonDecode(json), expected);
+        expect(GetContextResponse.fromJson(json).context, expected['context']);
+      }
+    });
+
+    test('retains the default remote and omits URL-shaped cache paths', () {
+      final isolated = isolatedContext(
+        const AppConfig(cachePath: 'https://private-token@example.com/cache'),
+      );
+      final response = ApiService(isolated).getContext();
+
+      expect(response.context, containsPair('flutterUrl', kDefaultFlutterUrl));
+      expect(response.context, containsPair('lastUpdateCheck', null));
+      expect(response.context, isNot(contains('fvmDir')));
+      expect(response.context, isNot(contains('versionsCachePath')));
+      expect(response.toJson(), isNot(contains('private-token')));
     });
   });
 

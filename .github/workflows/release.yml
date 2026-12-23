@@ -19,8 +19,8 @@ jobs:
   test:
     name: Test
     uses: ./.github/workflows/test.yml
-    # Forward repo secrets (e.g. DCM_CI_KEY/DCM_EMAIL) so the called workflow
-    # can run licensed tools; without this, workflow_call gets no secrets.
+    # Forward repo secrets (e.g. CODECOV_TOKEN) to the called workflow;
+    # without this, workflow_call gets no secrets.
     secrets: inherit
 
   release:
@@ -56,8 +56,7 @@ jobs:
         run: dart run grinder pkg-pub-deploy
 
   deploy-windows:
-        # Paused to limit GitHub Actions usage.
-        if: ${{ false }}
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         name: Deploy Windows
         runs-on: windows-latest
         needs: release
@@ -89,8 +88,7 @@ jobs:
             run: dart run grinder pkg-chocolatey-deploy
 
   deploy-macos:
-      # Paused to limit GitHub Actions usage.
-      if: ${{ false }}
+      if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
       name: Deploy macOS
       runs-on: macos-latest
       needs: release

@@ -283,13 +283,11 @@ class PubspecMapper extends SimpleMapper<Pubspec> {
   }
 
   @override
-  // ignore: avoid-dynamic
   Pubspec decode(dynamic value) {
     return Pubspec.parse(value as String);
   }
 
   @override
-  // ignore: avoid-dynamic
   dynamic encode(Pubspec self) {
     // Use Pubspec.fromJson() for round-trip compatibility
     // This leverages the package's built-in JSON deserialization

@@ -2,10 +2,11 @@
 
 ## Hosted runner policy
 
-GitHub Actions currently uses Linux runners only to limit compute usage.
-macOS and Windows tests, deployments, Homebrew updates, and ARM64 smoke jobs
-are paused. FVM MCP releases build Linux archives only. Restore the platform
-jobs before promising new macOS or Windows release assets.
+FVM CLI version tag pushes publish macOS and Windows downloads and update
+Homebrew and Chocolatey after the core release succeeds. Manual dispatches
+of the release workflow skip those two platform jobs. Regular tests and MCP
+releases use Linux runners. Standalone macOS, Windows, Homebrew and ARM64
+smoke jobs remain paused to limit compute usage.
 
 ## Draft pull requests
 
@@ -37,16 +38,16 @@ longer required.
    - 📦 pub.dev
    - 🐧 GitHub Linux binaries
    - Uses cli_pkg's `pkg-github-release` to create GitHub release from CHANGELOG
-3. **Deploy** - Platform jobs are retained, with macOS and Windows paused:
+3. **Deploy** - Docker runs after the core release. Native jobs require a `v*` tag push.
    - 🍎 GitHub macOS binaries + Homebrew
    - 🪟 GitHub Windows binaries + Chocolatey
    - 🐳 Docker Hub
 
 > Release Grinder tasks now live in `tool/release_tool` and require Dart SDK ≥ 3.8.
 > Run release commands from that directory (e.g. `cd tool/release_tool && dart pub get && dart run grinder pkg-github-release`).
-> CI pins this toolchain via the `RELEASE_DART_SDK` environment variable (currently `3.9.0`,
-> aligned with our Homebrew formula) while the rest of the repo targets the
-> lower (`>=3.6.0`) constraint for everyday development.
+> CI pins the release toolchain via `RELEASE_DART_SDK` (currently `3.9.0`).
+> The [Homebrew formula](https://github.com/btwld/homebrew-fvm/blob/master/fvm.rb)
+> pins its own SDK to compile the CLI from source.
 
 **Usage**:
 1. Update `pubspec.yaml` version
@@ -55,7 +56,7 @@ longer required.
 4. Commit changes
 5. Tag with `v` prefix: `git tag v4.0.0-beta.3`
 6. Push tag: `git push origin v4.0.0-beta.3`
-7. Linux and Docker deployment run automatically; macOS and Windows are paused.
+7. Verify Linux, macOS and Windows downloads, pub.dev, Docker, Homebrew and Chocolatey.
 
 ### `release-fvm-mcp.yml`
 **Trigger**: Git tag push with `fvm-mcp-v*` pattern + manual dispatch  
@@ -117,7 +118,7 @@ longer required.
    - `release.yml` triggers automatically on tag push
    - cli_pkg creates GitHub release from CHANGELOG content
    - Monitor progress in [Actions](https://github.com/btwld/fvm/actions)
-   - Linux and Docker deploy; macOS and Windows deployments are paused
+   - Confirm that both native jobs have uploaded their archives before announcing the release
 
 ### 🧩 FVM MCP Release (Standalone)
 
@@ -138,11 +139,7 @@ longer required.
 
 ### ⚡ Emergency Release (Alternative)
 
-For hotfixes or platform-specific urgent updates, use individual platform workflows:
-
-- Manual dispatch `deploy_homebrew.yml` for Homebrew-only updates
-- Manual dispatch `deploy_docker.yml` for Docker-only updates
-- Manual dispatch individual platform workflows as needed
+For Docker-only updates, use `deploy_docker.yml`. Retry failed native jobs from the original CLI tag run. The standalone native deployment workflows remain paused.
 
 ## Version Management
 

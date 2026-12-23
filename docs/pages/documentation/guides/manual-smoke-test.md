@@ -22,7 +22,7 @@ Run this before handoff when changes touch:
 - non-interactive prompt handling
 - `.fvmrc`, `.gitignore`, Melos, or VS Code project updates
 
-This does not replace `dart test`, `dcm analyze lib`, or the real `fvm integration-test`. It is a fast manual confidence check between unit tests and the full destructive integration suite.
+This does not replace `dart test` or the real `fvm integration-test`. It is a fast manual confidence check between unit tests and the full destructive integration suite.
 
 ## Safety
 
@@ -141,6 +141,7 @@ run_fvm_interactive_with_yes() {
   SMOKE_REPO="$FVM_REPO" \
   expect <<'EOF'
 set timeout 90
+set stty_init "rows 24 cols 80"
 set main [file join $env(SMOKE_REPO) bin main.dart]
 spawn env \
   -u CI \
@@ -159,7 +160,7 @@ spawn env \
   "FVM_USE_GIT_CACHE=true" \
   dart run $main use stable --force --skip-setup --skip-pub-get
 expect {
-  "Would you like to configure melos.yaml to use FVM-managed Flutter SDK?" { send "y\r" }
+  "Would you like to configure melos.yaml to use FVM-managed Flutter SDK?" { send "y" }
   timeout { puts "Timed out waiting for Melos prompt"; exit 124 }
 }
 expect eof

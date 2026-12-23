@@ -129,6 +129,16 @@ than proof that an SDK can be removed. Run `fvm cleanup` to review unused
 SDKs and cached patch upgrades. See [known projects](/documentation/getting-started/faq#where-does-fvm-store-known-projects)
 for details.
 
+If FVM cannot read a registered project's configuration, it still lists
+the SDKs but hides `Unused` labels. Repair the configuration at the path
+shown in the warning. FVM keeps the project registered and checks it again
+on the next run. A deleted project or one with both configuration files
+removed no longer counts.
+
+If the configuration in the current project cannot be read, its cache
+path may also be unavailable. FVM lists the cache selected by the environment
+or global settings and disables cleanup for that run.
+
 ## cleanup
 
 Shows cached patch upgrades and unused SDKs without changing projects. FVM
@@ -140,10 +150,22 @@ fvm cleanup
 ```
 
 Patch upgrades include the project directory and exact `fvm use` command to
-run. They are never applied automatically. Cleanup lists the same unused
-SDK names as `fvm list`. `--remove-unused` still keeps a cached patch that
-is the recommended upgrade target. Because FVM only knows projects it has
-previously recorded, unused SDK removal remains explicit:
+run. FVM never applies them automatically. Cleanup lists the same unused
+SDK names as `fvm list`. The `(kept)` label marks recommended patch targets,
+custom SDKs and directories FVM cannot verify as managed Git checkouts.
+These SDKs stay in the cache even with `--remove-unused`. Cleanup also keeps
+the targets of linked pins, checkouts with tracked edits or untracked files
+reported by Git, and commits outside the local origin-tracking refs.
+Matching release tags in the configured Git mirror also count as recoverable
+history. Cleanup skips uncertain cases without contacting the remote.
+Git-ignored files such as generated build artifacts do not prevent
+removal. Check for files you want to keep before confirming.
+
+If FVM cannot read a registered project's configuration, cleanup hides
+unused recommendations and refuses removal. FVM checks each selected SDK
+again just before deleting it, including its Git origin, project and flavor
+pins, global selection and patch recommendations. The `--yes` flag skips
+only the prompt.
 
 ```bash
 # Review unused SDKs and confirm removal

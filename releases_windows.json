@@ -1,11 +1,61 @@
 {
   "base_url": "https://storage.googleapis.com/flutter_infra_release/releases",
   "current_release": {
-    "beta": "45805c891c14ffae3c43197b92a43e589014a460",
+    "beta": "b351702df555f55bce10eee760f8384477644750",
     "dev": "13a2fb10b838971ce211230f8ffdd094c14af02c",
-    "stable": "ae9b586f34a8443573f82ef57c3bf914a908cbf7"
+    "stable": "fd84ba6db81a704a5cc59ea539c3ecc244c930b3"
   },
   "releases": [
+    {
+      "hash": "fd84ba6db81a704a5cc59ea539c3ecc244c930b3",
+      "channel": "stable",
+      "version": "3.50.4",
+      "dart_sdk_version": "3.14.4",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-21T22:07:13.402813Z",
+      "archive": "stable/windows/flutter_windows_3.50.4-stable.zip",
+      "sha256": "e0a7cffff696d6ecb906d4d67b1366a2b35889927f833c47aa994266693bece2"
+    },
+    {
+      "hash": "b351702df555f55bce10eee760f8384477644750",
+      "channel": "beta",
+      "version": "3.52.0-0.2.pre",
+      "dart_sdk_version": "3.15.0 (build 3.15.0-235.1.beta)",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-19T00:18:17.793763Z",
+      "archive": "beta/windows/flutter_windows_3.52.0-0.2.pre-beta.zip",
+      "sha256": "bf6b02144b244a8834f86595e48201448a5883f8b20bcb54f1e01910b0ff053b"
+    },
+    {
+      "hash": "4c0747575830a9ba9c3355977ccb53fabe6a6657",
+      "channel": "beta",
+      "version": "3.52.0-0.1.pre",
+      "dart_sdk_version": "3.15.0 (build 3.15.0-235.1.beta)",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-12T01:03:56.582665Z",
+      "archive": "beta/windows/flutter_windows_3.52.0-0.1.pre-beta.zip",
+      "sha256": "b94c9bc0729aca64de92271b765ac32cf3341c0ee4d14078a5fe7669987ffbf5"
+    },
+    {
+      "hash": "493b58a7f990b9f69491a0116208c713946ece77",
+      "channel": "stable",
+      "version": "3.50.3",
+      "dart_sdk_version": "3.14.3",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-10T23:39:32.238176Z",
+      "archive": "stable/windows/flutter_windows_3.50.3-stable.zip",
+      "sha256": "83e0f5179acbef95a2f01db609753820296834fb7b4e15907a425726fb9963b3"
+    },
+    {
+      "hash": "7ba05ddf9b7af365a5d690bd7c42718d74a17a75",
+      "channel": "stable",
+      "version": "3.50.2",
+      "dart_sdk_version": "3.14.2",
+      "dart_sdk_arch": "x64",
+      "release_date": "2026-12-04T23:52:52.868365Z",
+      "archive": "stable/windows/flutter_windows_3.50.2-stable.zip",
+      "sha256": "66e36808bef44e7eea605e13cb18e809ff6529d4fbda8bb330a0a1e6603775e8"
+    },
     {
       "hash": "45805c891c14ffae3c43197b92a43e589014a460",
       "channel": "beta",

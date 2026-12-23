@@ -32,13 +32,14 @@ void main() {
     expect(envVars, isNot(newEnvVar));
   });
 
-  test('Assigns version weights', () async {
+  test('Assigns version weights', () {
     expect('500.0.0', assignVersionWeight('2da03e5'));
     expect('500.0.0', assignVersionWeight('ce18d702e9'));
     expect(
       '500.0.0',
       assignVersionWeight('ce18d702e90d3dff9fee53d61a770c94f14f2811'),
     );
+    expect('400.0.0', assignVersionWeight('main'));
     expect('400.0.0', assignVersionWeight('master'));
     expect('300.0.0', assignVersionWeight('stable'));
     expect('200.0.0', assignVersionWeight('beta'));

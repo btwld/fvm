@@ -821,8 +821,7 @@ Future<void> main(List<String> args) async {
         }
       });
 
-      test(
-          'ensure workflow does not install channel from stale preserved cache',
+      test('ensure workflow preserves a dependent SDK and its stale mirror',
           () async {
         final tempDir = createTempDir(
           'fvm_flutter_service_stale_preserved_cache',
@@ -844,7 +843,7 @@ Future<void> main(List<String> args) async {
           Directory(gitCachePath).parent.createSync(recursive: true);
           await runGitCommand(['clone', remoteDir.path, gitCachePath]);
 
-          final newSha = await _commitToRemoteBranch(
+          await _commitToRemoteBranch(
             root: tempDir,
             remoteDir: remoteDir,
             fileName: 'REMOTE_UPDATE.md',
@@ -880,21 +879,21 @@ Future<void> main(List<String> args) async {
           );
 
           final version = FlutterVersion.parse('master');
-          await EnsureCacheWorkflow(context).call(version, shouldInstall: true);
-
-          final versionDir = context.get<CacheService>().getVersionCacheDir(
-                version,
-              );
-          final installedShaResult = await runGitCommand(
-            ['rev-parse', 'HEAD'],
-            workingDirectory: versionDir.path,
+          await expectLater(
+            EnsureCacheWorkflow(context).call(version, shouldInstall: true),
+            throwsA(isA<GitCacheDependentSdkRemovalException>()),
           );
-          final installedSha = installedShaResult.stdout.toString().trim();
 
-          expect(installedSha, newSha);
-          expect(installedSha, isNot(oldSha));
-          expect(brokenVersionDir.existsSync(), isFalse);
-          expect(await isBareGitRepository(gitCachePath), isTrue);
+          expect(context.get<CacheService>().getVersion(version), isNull);
+          expect(brokenVersionDir.existsSync(), isTrue);
+          expect(alternatesFile.readAsStringSync(),
+              '${p.join(gitCachePath, '.git', 'objects')}\n');
+          expect(await isBareGitRepository(gitCachePath), isFalse);
+          final head = await runGitCommand(
+            ['rev-parse', 'HEAD'],
+            workingDirectory: gitCachePath,
+          );
+          expect(head.stdout.toString().trim(), oldSha);
         } finally {
           if (tempDir.existsSync()) {
             tempDir.deleteSync(recursive: true);
@@ -1055,7 +1054,7 @@ Future<void> main(List<String> args) async {
       });
 
       test(
-          'rethrows dependent SDK removal failure during corrupted cache cleanup',
+          'rethrows dependent SDK protection error during corrupted cache cleanup',
           () async {
         final tempDir = createTempDir('fvm_flutter_service_cleanup_blocked');
 

@@ -1,3 +1,16 @@
+## 4.3.3
+
+* fix: keep listing SDKs when FVM cannot read a registered project's pins, but suppress unused recommendations and block bulk removal. `fvm api list` and `fvm api cleanup` return `usageWarning` when pin data is incomplete (#1122)
+* fix: recheck project, flavor and global pins before removing each SDK. Bulk cleanup skips custom and unverified checkouts, SDKs with local Git changes, stashes or unpushed commits, and the targets of pinned aliases. Git-ignored files do not prevent removal (#1122)
+* fix: back up verified, independent SDKs before automatic repair and report the recovery path. Leave manual installations, linked worktrees and checkouts that borrow Git objects in place (#1111)
+* fix: prevent interactive repair from overwriting another installation or breaking linked Git worktrees (#1112)
+* fix: keep the Git mirror when a cached SDK or recovery copy still needs it and cannot safely detach (#1113)
+* fix: restore the terminal after cancelling an interactive prompt (#1096)
+* fix: stop repeating the custom SDK warning on every command (#1088)
+* fix: `fvm install` and `fvm use` now exit with status 65 if Flutter reports a setup failure. A mistyped command such as `fvm fluter --version` exits with status 64. Disabling VS Code updates suppresses the editor warning (#1077)
+* fix: rank the Flutter `main` channel alongside `master` when sorting SDKs and selecting the Dart launcher (#1093)
+* fix: show channel upgrades in `fvm list` only when a newer Flutter version is available (#1098, #1102)
+
 ## 4.3.2
 
 * fix: preserve live command input/output, exit status, and Ctrl+C cleanup when falling back to the system PATH without a project or global SDK selection (#1080)

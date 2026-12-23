@@ -202,7 +202,10 @@ fvm releases --channel all
 
 ## remove
 
-Removes Flutter SDK versions from cache.
+Use the SDK name shown by `fvm list`, such as `stable` or `team/stable`.
+FVM leaves the directory in place if it cannot identify a single installed SDK.
+This includes fork parents, linked SDK directories and incomplete downloads
+without recognizable SDK files.
 
 ```bash
 fvm remove [version] [options]

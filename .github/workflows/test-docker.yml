@@ -1,6 +1,18 @@
 name: Test Docker images
 
 on:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+    outputs:
+      artifact-id:
+        value: ${{ jobs.test.outputs.artifact-id }}
+      checksum:
+        value: ${{ jobs.test.outputs.checksum }}
+      digest:
+        value: ${{ jobs.test.outputs.digest }}
   pull_request:
     types:
       - opened
@@ -8,16 +20,26 @@ on:
       - reopened
       - ready_for_review
     paths:
+      - "bin/**"
+      - "lib/**"
+      - "pubspec.yaml"
+      - "pubspec.lock"
       - ".docker/**"
       - ".dockerignore"
+      - ".github/scripts/*docker*.py"
       - ".github/workflows/deploy_docker.yml"
       - ".github/workflows/release.yml"
       - ".github/workflows/test-docker.yml"
   push:
     branches: [main, develop]
     paths:
+      - "bin/**"
+      - "lib/**"
+      - "pubspec.yaml"
+      - "pubspec.lock"
       - ".docker/**"
       - ".dockerignore"
+      - ".github/scripts/*docker*.py"
       - ".github/workflows/deploy_docker.yml"
       - ".github/workflows/release.yml"
       - ".github/workflows/test-docker.yml"
@@ -31,33 +53,43 @@ jobs:
     if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      checksum: ${{ steps.verify.outputs.checksum }}
+      digest: ${{ steps.verify.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@v3
+      - name: Test Docker release rules
+        run: python3 -m unittest discover -s .github/scripts -p 'test_docker_release.py'
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build both variants into an OCI archive
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./.docker/Dockerfile
           platforms: linux/amd64,linux/arm64/v8
           push: false
           outputs: type=oci,dest=${{ runner.temp }}/fvm.tar
-      - name: Check the manifest and run both CLIs locally
+      - name: Verify the index and run both CLIs offline
+        id: verify
+        env:
+          RELEASE_TAG: ${{ inputs.release && github.ref_name || '' }}
         run: |
-          expected=$(awk '/^version:/ {print $2}' pubspec.yaml)
-          test -n "$expected"
           sudo apt-get update
           sudo apt-get install -y skopeo
-          for arch in amd64 arm64; do
-            skopeo --override-os linux --override-arch "$arch" copy \
-              "oci-archive:$RUNNER_TEMP/fvm.tar" "docker-daemon:fvm:test-$arch"
-            image="fvm:test-$arch"
-            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "linux/$arch"
-            actual=$(docker run --rm --pull=never --platform "linux/$arch" "$image" fvm --version)
-            test "$actual" = "$expected"
-          done
+          python3 .github/scripts/docker_release.py verify "$RUNNER_TEMP/fvm.tar"
+      - name: Save the verified release image
+        id: upload
+        if: inputs.release && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fvm-docker-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fvm.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3

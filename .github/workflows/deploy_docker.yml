@@ -1,37 +1,41 @@
 name: Deploy Docker
 
 on:
-    workflow_dispatch:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to promote (for example v4.4.0)
+        required: true
+        type: string
+      digest:
+        description: Verified sha256 index digest from the tagged release job summary
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
-    deploy-docker:
-        name: Docker Deploy (latest)
-        runs-on: ubuntu-latest
-        steps:
-          - name: Checkout
-            uses: actions/checkout@v4
-    
-          - name: Prepare environment
-            uses: ./.github/actions/prepare
-    
-          - name: Set up QEMU
-            uses: docker/setup-qemu-action@v3
-    
-          - name: Set up Docker Buildx
-            uses: docker/setup-buildx-action@v3
-    
-          - name: Login to DockerHub
-            uses: docker/login-action@v3
-            with:
-              username: ${{ secrets.DOCKERHUB_USERNAME }}
-              password: ${{ secrets.DOCKERHUB_TOKEN }}
-    
-          - name: Build and push (latest)
-            id: docker_build_latest
-            uses: docker/build-push-action@v5
-            with:
-              file: ./.docker/Dockerfile
-              platforms: linux/amd64,linux/arm64/v8
-              push: true
-              tags: leoafarias/fvm:latest
-    
+  deploy-docker:
+    name: Promote a verified release to latest
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: docker-hub-fvm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Skopeo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Verify the approved version and promote by digest
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          INDEX_DIGEST: ${{ inputs.digest }}
+        run: python3 .github/scripts/docker_release.py latest

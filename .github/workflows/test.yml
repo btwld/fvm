@@ -65,6 +65,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       integration: ${{ steps.scope.outputs.integration }}
+      mcp: ${{ steps.scope.outputs.mcp }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -80,7 +81,50 @@ jobs:
           # Reusable workflows inherit the caller's event_name. Their declared
           # SDK input (including its default) identifies a reusable invocation.
           REUSABLE_CALL: ${{ inputs.sdk-version != '' }}
-        run: python3 .github/scripts/ci_scope.py
+        run: |
+          python3 .github/scripts/ci_scope.py
+          # Limit the extra platform jobs to MCP changes or a manual check.
+          # If the PR base isn't available, run the checks conservatively.
+          mcp=false
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            mcp=true
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+               ! git diff --quiet "$PR_BASE_SHA" HEAD -- fvm_mcp/ .github/workflows/test.yml; then
+            mcp=true
+          fi
+          echo "mcp=$mcp" >> "$GITHUB_OUTPUT"
+
+  mcp-compatibility:
+    needs: changes
+    if: ${{ github.event.pull_request.draft != true && needs.changes.outputs.mcp == 'true' }}
+    name: MCP on ${{ matrix.os }} (Dart ${{ matrix.sdk }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            sdk: '3.9.0'
+          - os: ubuntu-latest
+            sdk: stable
+          - os: windows-latest
+            sdk: '3.10.0'
+    defaults:
+      run:
+        working-directory: fvm_mcp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ matrix.sdk }}
+      - run: dart pub get --enforce-lockfile
+      - run: dart analyze --fatal-infos
+      - run: dart test
 
   # ─────────────────────────────────────────────────────────────────────────────
   # Unit Tests - Run first for fast feedback

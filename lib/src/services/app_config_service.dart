@@ -10,10 +10,14 @@ class AppConfigService {
   const AppConfigService._();
 
   /// Build FVM Config
-  static AppConfig buildConfig({AppConfig? overrides, String? appConfigPath}) {
+  static AppConfig buildConfig({
+    AppConfig? overrides,
+    String? appConfigPath,
+    void Function(String)? onProjectReadError,
+  }) {
     final globalConfig = LocalAppConfig.read(path: appConfigPath);
     final envConfig = _loadEnvironment();
-    final projectConfig = _loadProjectConfig();
+    final projectConfig = _loadProjectConfig(onProjectReadError);
 
     final result = createAppConfig(
       globalConfig: globalConfig,
@@ -93,10 +97,19 @@ class AppConfigService {
     return appConfig;
   }
 
-  static ProjectConfig? _loadProjectConfig() {
+  static ProjectConfig? _loadProjectConfig(void Function(String)? onError) {
     return lookUpDirectoryAncestor(
       directory: Directory.current,
-      validate: ProjectConfig.loadFromDirectory,
+      validate: (directory) {
+        if (onError == null) return ProjectConfig.loadFromDirectory(directory);
+        try {
+          return ProjectConfig.loadFromDirectory(directory, strict: true);
+        } catch (_) {
+          onError(directory.path);
+          // Stop at the broken project. Never inherit a parent's cache path.
+          return const ProjectConfig();
+        }
+      },
     );
   }
 

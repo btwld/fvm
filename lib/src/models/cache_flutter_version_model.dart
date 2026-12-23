@@ -146,7 +146,10 @@ class CacheFlutterVersion extends FlutterVersion
   /// Dart executables. Later versions added Dart wrappers to `bin` for convenience.
   @MappableField()
   bool get hasOldBinPath {
-    return compareSemver(assignVersionWeight(version), '1.17.5') <= 0;
+    // Build metadata affects Pub ordering, but not the SDK layout.
+    final release = assignVersionWeight(version).split('+').first;
+
+    return compareSemver(release, '1.17.5') <= 0;
   }
 
   /// The Dart bin directory path for this cached version.

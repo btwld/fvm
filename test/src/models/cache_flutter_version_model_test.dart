@@ -91,6 +91,28 @@ void main() {
       expect(version2.dartBinPath, path.join('/path/to/cache', 'bin'));
     });
 
+    test('custom SDK build labels do not change the Dart launcher', () {
+      for (final name in ['custom_v1.17.5', 'custom_v1.17.5+rev.1']) {
+        final version = CacheFlutterVersion.fromVersion(
+          FlutterVersion.parse(name),
+          directory: '/path/to/cache',
+        );
+
+        expect(
+          version.dartExec,
+          path.join('/path/to/cache', 'bin', 'cache', 'dart-sdk', 'bin',
+              dartExecFileName),
+          reason: name,
+        );
+        expect(version.compareTo(FlutterVersion.parse('1.17.6')), lessThan(0));
+      }
+      final modern = CacheFlutterVersion.fromVersion(
+        FlutterVersion.parse('custom_v1.17.6+rev.1'),
+        directory: '/path/to/cache',
+      );
+      expect(modern.hasOldBinPath, isFalse);
+    });
+
     test('dartExec getter', () {
       final version = CacheFlutterVersion.fromVersion(
         FlutterVersion.release('2.0.0'),

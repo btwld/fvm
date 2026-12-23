@@ -121,6 +121,31 @@ void main() {
     );
 
     test(
+      'git commands keep environment-injected configuration',
+      () async {
+        final repo = Directory(p.join(tempDir.path, 'repo'))
+          ..createSync(recursive: true);
+        await runGitCommand(['init'], workingDirectory: repo.path);
+
+        // CI commonly injects config (e.g. an insteadOf rewrite with a
+        // short-lived token for private dependencies) through these
+        // variables instead of writing it to disk.
+        final result = await processService.run(
+          'git',
+          args: ['config', 'foo.bar'],
+          workingDirectory: repo.path,
+          environment: {
+            'GIT_CONFIG_COUNT': '1',
+            'GIT_CONFIG_KEY_0': 'foo.bar',
+            'GIT_CONFIG_VALUE_0': 'baz',
+          },
+        );
+
+        expect((result.stdout as String).trim(), 'baz');
+      },
+    );
+
+    test(
       'non-git commands keep caller-provided environment variables',
       () async {
         final result = await processService.run(

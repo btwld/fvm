@@ -31,7 +31,8 @@ fvm.nuspec
 # Build directory - contains compiled binaries for GitHub releases
 build/
 
-# Release automation package (not published to pub.dev)
+# Separate Dart packages
+fvm_mcp/
 tool/release_tool/
 
 # Keep these files (they're useful for pub.dev users):

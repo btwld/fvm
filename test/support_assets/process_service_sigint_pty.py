@@ -142,6 +142,7 @@ def _run(args):
         )
 
         return {
+            "signalCount": output.count(CHILD_SIGINT),
             "forceExitAfterCleanup": force_exit_after_cleanup,
             "childRestoredTerminal": child_restored_terminal,
             "childGone": child_gone,

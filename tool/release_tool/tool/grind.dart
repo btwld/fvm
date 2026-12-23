@@ -6,6 +6,8 @@ import 'package:grinder/grinder.dart';
 import 'package:path/path.dart' as p;
 import 'package:meta/meta.dart';
 
+import 'cli_notices.dart';
+
 const _packageName = 'fvm';
 
 // This must always name the account that *canonically* owns the repository,
@@ -37,7 +39,7 @@ Future<String> Function(Uri uri)? httpRequestOverride;
 
 Directory get _effectiveRepoRoot => repoRootOverride ?? _repoRoot;
 
-void main(List<String> args) {
+Future<void> main(List<String> args) async {
   final enableVersionedFormula = args.contains('--versioned-formula');
 
   pkg.name.value = _packageName;
@@ -60,7 +62,18 @@ void main(List<String> args) {
   Directory.current = _effectiveRepoRoot;
 
   pkg.addAllTasks();
-  grind(args);
+  if (args.any(
+    (task) =>
+        task.startsWith('pkg-standalone') ||
+        task.startsWith('pkg-github') ||
+        task.startsWith('pkg-chocolatey'),
+  )) {
+    await withCliNotices(_effectiveRepoRoot, _releaseToolRoot, () async {
+      await grind(args);
+    });
+  } else {
+    await grind(args);
+  }
 }
 
 @Task('Get all releases')

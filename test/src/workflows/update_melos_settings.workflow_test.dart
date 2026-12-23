@@ -186,6 +186,51 @@ other:
         expect(member.readAsStringSync(), original);
       });
 
+      for (final stale in [false, true]) {
+        test('leaves excluded sibling alone (stale resolution: $stale)',
+            () async {
+          const source = 'name: root\nworkspace: [apps/client]\nmelos: {}\n';
+          pubspec.writeAsStringSync(source);
+          createMember(root);
+          final resolution = stale ? 'resolution: workspace\n' : '';
+          final demo = Directory(p.join(root.path, 'demo'))..createSync();
+          File(p.join(demo.path, 'pubspec.yaml'))
+              .writeAsStringSync('name: demo\n$resolution');
+          final logger = await runUpdate(from: demo);
+          expect(pubspec.readAsStringSync(), source);
+          expect(logger.outputs, isNot(contains(contains('User response'))));
+        });
+      }
+
+      test('checks membership through each nested workspace declaration',
+          () async {
+        final group = Directory(p.join(root.path, 'group'))..createSync();
+        final child = createMember(group);
+        final nested = File(p.join(group.path, 'pubspec.yaml'));
+        const groupSpec = 'name: group\nresolution: workspace\n';
+        const source = 'name: root\nworkspace: [group]\nmelos: {}\n';
+        pubspec.writeAsStringSync(source);
+        nested.writeAsStringSync('${groupSpec}workspace: [apps/other]\n');
+        await runUpdate(from: child);
+        expect(pubspec.readAsStringSync(), source);
+
+        nested.writeAsStringSync('${groupSpec}workspace: ["apps/*"]\n');
+        await runUpdate(from: child);
+        expect(pubspec.readAsStringSync(),
+            contains('sdkPath: group/apps/client/.fvm/flutter_sdk'));
+      });
+
+      test('a listed package without workspace resolution cannot edit the root',
+          () async {
+        final child = createMember(root);
+        File(p.join(child.path, 'pubspec.yaml'))
+            .writeAsStringSync('name: client\n');
+        const source = 'name: root\nworkspace: [apps/client]\nmelos: {}\n';
+        pubspec.writeAsStringSync(source);
+        await runUpdate(from: child);
+        expect(pubspec.readAsStringSync(), source);
+      });
+
       test('resolves an ambiguous constraint with the local lockfile',
           () async {
         const source =

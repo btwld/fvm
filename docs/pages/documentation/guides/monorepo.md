@@ -19,7 +19,11 @@ When you run `fvm use` in a Dart workspace member, FVM looks for the owning
 workspace root. Melos 7 and 8 read `melos.sdkPath` from the root `pubspec.yaml`.
 Melos 6 uses `sdkPath` in `melos.yaml`. FVM checks local dependency and lockfile
 information without installing Melos. It stops at independent workspaces and
-Git boundaries. When the files conflict and the version is unclear, or the
+Git boundaries. To update an ancestor with a `workspace` list, FVM checks
+`resolution: workspace` and the matching entry at each level. It recognizes
+literal paths and whole-segment wildcards such as `apps/*`. For more complex
+patterns, run `fvm use` at the workspace root.
+When the files conflict and the version is unclear, or the
 selected SDK link is unavailable, FVM skips the edit.
 
 Changing the workspace SDK affects all members. For example, pinning an SDK

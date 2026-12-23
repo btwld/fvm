@@ -41,11 +41,27 @@ class UpdateMelosSettingsWorkflow extends Workflow {
     return null;
   }
 
+  // Only accept literal paths and whole-segment wildcards. More complex
+  // globs cannot establish ownership safely without resolving the workspace.
+  bool _includesMember(YamlList entries, Directory root, Directory member) {
+    final path = p.split(p.relative(member.path, from: root.path));
+    return entries.any((entry) {
+      if (entry is! String || p.posix.isAbsolute(entry)) return false;
+      final pattern = p.posix.split(entry);
+      if (pattern.length != path.length) return false;
+      for (var i = 0; i < path.length; i++) {
+        if (pattern[i] == '*' && !path[i].startsWith('.')) continue;
+        if (pattern[i] != path[i]) return false;
+      }
+      return true;
+    });
+  }
+
   /// Workspace members inherit the root installation, even if they contain
   /// their own melos block. Never cross an independent workspace or Git root.
   ({File file, YamlEditor editor})? _findSettings(Project project) {
     var directory = Directory(project.path);
-    var seekingWorkspace = false;
+    Directory? member;
     while (true) {
       final pubspec = File(p.join(directory.path, 'pubspec.yaml'));
       final legacy = File(p.join(directory.path, 'melos.yaml'));
@@ -59,10 +75,23 @@ class UpdateMelosSettingsWorkflow extends Workflow {
           ? YamlEditor(pubspec.readAsStringSync())
           : null;
       final yaml = editor?.parseAt([]) as YamlMap?;
-      final workspace = yaml?['workspace'] is YamlList;
+      final entries = yaml?['workspace'];
+      final workspace = entries is YamlList;
+      if (yaml?.containsKey('workspace') == true && !workspace) return null;
+      // Both ends must agree at each level of a nested workspace. A stale
+      // resolution flag alone does not authorize a change to an ancestor.
+      if (directory.path != project.path && yaml != null) {
+        if (workspace) {
+          if (member == null || !_includesMember(entries, directory, member)) {
+            return null;
+          }
+        } else if (member != null || yaml['resolution'] == 'workspace') {
+          return null;
+        }
+      }
       if (yaml?['resolution'] == 'workspace') {
-        seekingWorkspace = true;
-      } else if (!seekingWorkspace || workspace) {
+        member = directory;
+      } else if (member == null || workspace) {
         final hasConfig = yaml?.containsKey('melos') == true;
         final dependency = yaml?['dev_dependencies']?['melos'] ??
             yaml?['dependencies']?['melos'];

@@ -8,6 +8,7 @@ import '../models/flutter_version_model.dart';
 import '../services/cache_service.dart';
 import '../services/flutter_service.dart';
 import '../services/git_service.dart';
+import '../services/process_service.dart';
 import '../utils/exceptions.dart';
 import '../utils/helpers.dart';
 import 'workflow.dart';
@@ -115,12 +116,13 @@ class EnsureCacheWorkflow extends Workflow {
     }
   }
 
-  void _validateGit() {
+  Future<void> _validateGit() async {
     try {
-      final result = Process.runSync('git', ['--version']);
-      if (result.exitCode != 0) {
-        throw const AppException('Git is not installed');
-      }
+      await get<ProcessService>().run(
+        'git',
+        args: ['--version'],
+        runInShell: false,
+      );
     } on ProcessException catch (_, stackTrace) {
       Error.throwWithStackTrace(
         const AppException('Git is not installed'),
@@ -145,7 +147,7 @@ class EnsureCacheWorkflow extends Workflow {
     bool maintainGitCacheOnHit = true,
   }) async {
     _validateContext();
-    _validateGit();
+    await _validateGit();
     // Get valid flutter version
     final cacheService = get<CacheService>();
     final flutterService = get<FlutterService>();

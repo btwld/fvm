@@ -7,24 +7,15 @@ import '../utils/exceptions.dart';
 import 'base_service.dart';
 
 class ProcessService extends ContextualService {
-  /// Environment variables that bind a git invocation to a specific
-  /// repository (the set reported by `git rev-parse --local-env-vars`,
-  /// minus the configuration carriers listed below).
+  /// Repository bindings and the config file selector from
+  /// `git rev-parse --local-env-vars`. Keep these out of SDK tools too.
   ///
-  /// These override git's repository discovery, and git hooks export some
-  /// of them (linked-worktree hooks export an absolute `GIT_DIR`), so
-  /// inheriting them would redirect FVM's git commands away from the
-  /// directory they run in. Transport and authentication variables such
-  /// as `GIT_SSH_COMMAND` and `GIT_ASKPASS` are preserved.
-  ///
-  /// `GIT_CONFIG`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` are also
-  /// reported by `git rev-parse --local-env-vars`, but they carry
-  /// configuration (the equivalent of `git -c`) rather than a repository
-  /// location, so they are passed through. Scrubbing them silently dropped
-  /// config injected through the environment, such as the `insteadOf`
-  /// rewrite CI uses to authenticate private git dependencies.
+  /// Hooks can export an absolute `GIT_DIR` that overrides discovery.
+  /// `GIT_CONFIG` redirects `git config` writes to a caller-owned file.
+  /// Keep transport settings such as `GIT_SSH_COMMAND` and `GIT_ASKPASS`.
   static const _gitRepositoryScopedEnvVars = {
     'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    'GIT_CONFIG',
     'GIT_OBJECT_DIRECTORY',
     'GIT_DIR',
     'GIT_WORK_TREE',
@@ -40,21 +31,57 @@ class ProcessService extends ContextualService {
 
   const ProcessService(super.context);
 
-  /// Whether [command] operates on git repositories FVM manages: git
-  /// itself, and the Flutter/Dart SDK tools (which spawn their own git
-  /// subprocesses). Commands with other names keep their environment.
-  static bool _needsGitEnvScrubbing(String command) {
-    final name = p.basenameWithoutExtension(command).toLowerCase();
+  // Flutter may update the SDK's own repository (e.g. upgrade, channel).
+  // Opt in only for project commands. Skip known global switches, never
+  // guess whether an unfamiliar option consumes the following argument.
+  static bool _usesProjectGitConfig(String name, List<String> args) {
+    const switches = {
+      '-v',
+      '--verbose',
+      '--quiet',
+      '--no-color',
+      '--color',
+      '--no-wrap',
+      '--wrap',
+      '--machine',
+      '--prefixed-errors',
+      '--no-version-check',
+      '--suppress-analytics',
+    };
+    final command = args.skipWhile(switches.contains).firstOrNull;
+    if (name == 'dart') return command != null && command != '--version';
 
-    return name == 'git' || name == 'flutter' || name == 'dart';
+    const flutterProjectCommands = {
+      'analyze',
+      'build',
+      'create',
+      'drive',
+      'gen-l10n',
+      'install',
+      'packages',
+      'pub',
+      'run',
+      'test',
+    };
+    return name == 'flutter' && flutterProjectCommands.contains(command);
   }
 
   Map<String, String> _scrubbedGitEnvironment(
-    Map<String, String>? environment,
-  ) {
-    return {...context.environment, ...?environment}..removeWhere(
-        (key, _) => _gitRepositoryScopedEnvVars.contains(key.toUpperCase()),
-      );
+    Map<String, String>? environment, {
+    required bool allowInlineConfig,
+  }) {
+    return {...context.environment, ...?environment}..removeWhere((key, _) {
+        final name = key.toUpperCase();
+        if (_gitRepositoryScopedEnvVars.contains(name)) return true;
+
+        // CI can use inline configuration for private Pub dependencies. The
+        // same URL rewrites could redirect an SDK clone or mirror fetch.
+        return !allowInlineConfig &&
+            (name == 'GIT_CONFIG_PARAMETERS' ||
+                name == 'GIT_CONFIG_COUNT' ||
+                name.startsWith('GIT_CONFIG_KEY_') ||
+                name.startsWith('GIT_CONFIG_VALUE_'));
+      });
   }
 
   void _throwIfProcessFailed(
@@ -88,21 +115,26 @@ class ProcessService extends ContextualService {
   Future<ProcessResult> run(
     String command, {
     List<String> args = const [],
-
-    /// Listen for stdout and stderr
     String? workingDirectory,
     Map<String, String>? environment,
     bool throwOnError = true,
     bool echoOutput = false,
     bool runInShell = true,
+    bool isProjectCommand = false,
   }) async {
     logger
       ..debug('')
       ..debug('Running: $command')
       ..debug('');
-    final scrubGitEnv = _needsGitEnvScrubbing(command);
-    final effectiveEnvironment =
-        scrubGitEnv ? _scrubbedGitEnvironment(environment) : environment;
+    final name = p.basenameWithoutExtension(command).toLowerCase();
+    final scrubGitEnv = name == 'git' || name == 'flutter' || name == 'dart';
+    final effectiveEnvironment = scrubGitEnv
+        ? _scrubbedGitEnvironment(
+            environment,
+            allowInlineConfig:
+                isProjectCommand && _usesProjectGitConfig(name, args),
+          )
+        : environment;
     ProcessResult processResult;
     if (!echoOutput || context.isTest) {
       processResult = await Process.run(

@@ -1,18 +1,37 @@
 import 'dart:io';
 
 import 'package:mason_logger/mason_logger.dart';
+import 'package:path/path.dart' as path;
 
 import '../models/cache_flutter_version_model.dart';
 import '../models/flutter_version_model.dart';
 import '../services/cache_service.dart';
 import '../services/flutter_service.dart';
 import '../services/git_service.dart';
+import '../services/process_service.dart';
 import '../utils/exceptions.dart';
 import '../utils/helpers.dart';
 import 'workflow.dart';
 
 class EnsureCacheWorkflow extends Workflow {
   const EnsureCacheWorkflow(super.context);
+
+  Future<void> _backUpForRepair(CacheFlutterVersion version) async {
+    if (version.isCustom || !await get<GitService>().isManagedSdk(version)) {
+      throw AppException(
+        'Cannot safely repair the SDK at ${version.directory}. '
+        'Check its Git worktrees and shared objects before manual repair.',
+      );
+    }
+
+    // Preserve local files even if the subsequent install fails. A hidden
+    // parent prevents discovery as a second SDK or fork.
+    final sdk = Directory(version.directory);
+    final recovery = sdk.parent.createTempSync('.fvm-recovery-');
+    final backup =
+        sdk.renameSync(path.join(recovery.path, path.basename(sdk.path)));
+    logger.warn('Previous SDK preserved at ${backup.path}');
+  }
 
   Future<CacheFlutterVersion> _handleNonExecutable(
     CacheFlutterVersion version, {
@@ -36,8 +55,7 @@ class EnsureCacheWorkflow extends Workflow {
         'Auto-fixing corrupted cache by reinstalling (attempt ${retryCount + 1}/$maxRetries)...',
       );
 
-    await get<CacheService>().remove(version);
-    logger.info('Removing corrupted SDK and reinstalling...');
+    await _backUpForRepair(version);
 
     return await call(
       version,
@@ -67,10 +85,10 @@ class EnsureCacheWorkflow extends Workflow {
 
     String selectedOption;
     if (context.skipInput) {
-      logger.warn(
-        'CI/non-interactive mode: auto-selecting remove and reinstall',
-      );
-      selectedOption = secondOption;
+      logger
+          .warn('CI/non-interactive mode: backing up SDK before reinstalling');
+      await _backUpForRepair(version);
+      return call(version, shouldInstall: true);
     } else {
       selectedOption = logger.select(
         'How would you like to resolve this?',
@@ -81,10 +99,10 @@ class EnsureCacheWorkflow extends Workflow {
     if (selectedOption == firstOption) {
       logger.info('Moving SDK to the correct cache directory...');
       get<CacheService>().moveToSdkVersionDirectory(version);
+    } else {
+      logger.info('Removing incorrect SDK version...');
+      await get<CacheService>().remove(version);
     }
-
-    logger.info('Removing incorrect SDK version...');
-    await get<CacheService>().remove(version);
 
     return await call(version, shouldInstall: true);
   }
@@ -98,12 +116,13 @@ class EnsureCacheWorkflow extends Workflow {
     }
   }
 
-  void _validateGit() {
+  Future<void> _validateGit() async {
     try {
-      final result = Process.runSync('git', ['--version']);
-      if (result.exitCode != 0) {
-        throw const AppException('Git is not installed');
-      }
+      await get<ProcessService>().run(
+        'git',
+        args: ['--version'],
+        runInShell: false,
+      );
     } on ProcessException catch (_, stackTrace) {
       Error.throwWithStackTrace(
         const AppException('Git is not installed'),
@@ -128,7 +147,7 @@ class EnsureCacheWorkflow extends Workflow {
     bool maintainGitCacheOnHit = true,
   }) async {
     _validateContext();
-    _validateGit();
+    await _validateGit();
     // Get valid flutter version
     final cacheService = get<CacheService>();
     final flutterService = get<FlutterService>();
@@ -140,7 +159,8 @@ class EnsureCacheWorkflow extends Workflow {
     // Refresh the git cache only when we actually need to clone (cache miss).
     final useGitCache = context.gitCache;
     var useGitCacheForInstall = useGitCache;
-    final shouldPrepareGitCache = maintainGitCacheOnHit || cacheVersion == null;
+    final shouldPrepareGitCache =
+        !version.isCustom && (maintainGitCacheOnHit || cacheVersion == null);
     if (shouldPrepareGitCache && !version.fromFork) {
       try {
         await gitService.ensureBareCacheIfPresent();

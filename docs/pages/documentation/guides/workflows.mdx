@@ -129,6 +129,17 @@ export PATH="$HOME/fvm/default/bin:$PATH"
 flutter doctor
 ```
 
+## Recovering a broken SDK
+
+If FVM cannot verify a broken SDK or you installed it manually, it leaves the
+files in place. This also applies to linked Git worktrees and checkouts
+that borrow Git objects through an alternates file. Repair the launcher
+in place or make an independent copy before relocating the SDK.
+
+When FVM reinstalls a verified SDK with a broken launcher, it prints the backup
+path under `.fvm-recovery-*`. Keep that copy until you have verified the new SDK
+and recovered any local changes.
+
 ## Cleaning up old versions
 
 Review unused SDKs and cached patch upgrades, then remove what you do not need.

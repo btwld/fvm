@@ -5,6 +5,7 @@ import 'package:fvm/src/api/models/json_response.dart';
 import 'package:fvm/src/models/flutter_version_model.dart';
 import 'package:fvm/src/models/project_model.dart';
 import 'package:fvm/src/services/cache_service.dart';
+import 'package:fvm/src/services/git_service.dart';
 import 'package:fvm/src/services/logger_service.dart';
 import 'package:fvm/src/services/project_registry_service.dart';
 import 'package:io/io.dart';
@@ -144,6 +145,25 @@ void main() {
 
       expect(await runner.run(['fvm', 'list']), ExitCode.success.code);
       expect(plainOutput(context.get<Logger>()), isNot(unusedCell));
+    });
+
+    test('lists SDKs without unused hints when a project config is malformed',
+        () async {
+      final context = TestFactory.fastContext();
+      final project =
+          Project.loadFromDirectory(createConfiguredProject(name: 'bad_list'));
+      context.get<ProjectRegistryService>().track(project);
+      File(project.configPath).writeAsStringSync('{');
+      FakeFlutterSdkFixture.install(context, FlutterVersion.parse('stable'));
+      final runner = TestFactory.fastCommandRunner(context: context);
+
+      expect(await runner.run(['fvm', 'list']), ExitCode.success.code);
+      final output = plainOutput(context.get<Logger>());
+      expect(output, contains('stable'));
+      expect(
+          output, contains(Directory(project.path).resolveSymbolicLinksSync()));
+      expect(output, isNot(contains('Unused')));
+      expect(output, isNot(contains('fvm cleanup')));
     });
 
     test('still lists versions when the registry is malformed', () async {
@@ -299,6 +319,7 @@ void main() {
       final decoded = jsonDecode(printed.join()) as Map<String, dynamic>;
       expect(decoded['projects'], isEmpty);
       expect(decoded['unreferencedVersions'], isEmpty);
+      expect(decoded.containsKey('usageWarning'), isFalse);
     });
 
     test('ignores malformed current project metadata', () async {
@@ -325,6 +346,71 @@ void main() {
   });
 
   group('fvm api cleanup', () {
+    test(
+        'a broken working directory cannot trigger cleanup of the fallback cache',
+        () async {
+      final project = createConfiguredProject(name: 'broken_here');
+      File(p.join(project.path, '.fvmrc')).writeAsStringSync('[]');
+      final cache = createTempDir('fallback_cache');
+      final home = createTempDir('fallback_home');
+      final sdk = File(p.join(cache.path, 'versions', 'stable', 'version'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('3.10.0');
+
+      // The CLI reads the actual working directory before building the runner.
+      Future<ProcessResult> run(List<String> args) => Process.run(
+            Platform.resolvedExecutable,
+            [p.absolute('bin', 'main.dart'), ...args],
+            workingDirectory: project.path,
+            environment: {
+              'HOME': home.path,
+              'USERPROFILE': home.path,
+              'APPDATA': home.path,
+              'XDG_CONFIG_HOME': home.path,
+              'FVM_CACHE_PATH': cache.path,
+            },
+          );
+
+      final listing = await run(['api', 'list', '--compress']);
+      expect(listing.exitCode, ExitCode.success.code,
+          reason: '${listing.stderr}');
+      final list = GetCacheVersionsResponse.fromJson(listing.stdout as String);
+      expect(list.versions.single.nameWithAlias, 'stable');
+      expect(list.unreferencedVersions, isEmpty);
+
+      final removal = await run(['cleanup', '--remove-unused', '--yes']);
+      expect(removal.exitCode, ExitCode.data.code, reason: '${removal.stderr}');
+      expect(sdk.readAsStringSync(), '3.10.0');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test(
+        'keeps API list data but suppresses removal hints for malformed configs',
+        () async {
+      final context = TestFactory.fastContext();
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
+      final project =
+          Project.loadFromDirectory(createConfiguredProject(name: 'bad_api'));
+      context.get<ProjectRegistryService>().track(project);
+      File(project.configPath).writeAsStringSync('[]');
+      FakeFlutterSdkFixture.install(context, FlutterVersion.parse('stable'));
+      final runner = TestFactory.fastCommandRunner(context: context);
+
+      final listed =
+          await runnerZoned(runner, ['fvm', 'api', 'list', '--compress']);
+      final list = GetCacheVersionsResponse.fromJson(listed.join());
+      expect(list.versions.single.nameWithAlias, 'stable');
+      expect(list.unreferencedVersions, isEmpty);
+      final planned =
+          await runnerZoned(runner, ['fvm', 'api', 'cleanup', '--compress']);
+      final cleanup = GetCleanupResponse.fromJson(planned.join());
+      final warning = (jsonDecode(listed.join()) as Map)['usageWarning'];
+      expect(warning, contains('SDK pins'));
+      expect(warning, isNot(contains(project.path)));
+      expect((jsonDecode(planned.join()) as Map)['usageWarning'], warning);
+      expect(cleanup.unused, isEmpty);
+      expect(cleanup.removable, isEmpty);
+    });
+
     test('returns structured cached patch upgrades', () async {
       final projectDir = createConfiguredProject(
         name: 'upgrade_api',
@@ -370,6 +456,7 @@ void main() {
         flutter: '3.10.0',
       );
       final context = TestFactory.fastContext();
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('3.10.0'));
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('3.10.5'));
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('beta'));
@@ -401,6 +488,7 @@ void main() {
 
     test('lists unused SDK names', () async {
       final context = TestFactory.fastContext();
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('stable'));
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('beta'));
       final runner = TestFactory.fastCommandRunner(context: context);

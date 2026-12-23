@@ -2,6 +2,7 @@ import 'package:dart_console/dart_console.dart';
 import 'package:mason_logger/mason_logger.dart';
 
 import '../models/cache_flutter_version_model.dart';
+import '../models/flutter_version_model.dart';
 import '../models/project_registry_model.dart';
 import '../services/cache_service.dart';
 import '../services/logger_service.dart';
@@ -147,8 +148,13 @@ class ListCommand extends BaseFvmCommand {
     // Fetch releases and get versions for table display
     final releases = await get<FlutterReleaseClient>().fetchReleases();
     final globalVersion = get<CacheService>().getGlobal();
-    final project = get<ProjectService>().findAncestor();
-    final pinned = project.pinnedVersion;
+    final project = get<ProjectService>().tryFindAncestor();
+    FlutterVersion? pinned;
+    try {
+      pinned = project?.pinnedVersion;
+    } on FormatException {
+      // The usage scan below reports malformed pins alongside bad configs.
+    }
     // Match on the cached name, not nameWithAlias: a forked `x@channel` pin
     // installs to `<fork>/x`, so the two differ for those versions.
     final localVersion =
@@ -158,8 +164,13 @@ class ListCommand extends BaseFvmCommand {
     CacheProjectUsage? usage;
     try {
       usage = get<ProjectRegistryService>().calculateUsage(
+        installed: cacheVersions,
         includeCurrent: project,
       );
+      if (usage.warning case final warning?) {
+        logger.warn(warning);
+        usage = null;
+      }
     } on ProjectRegistryException catch (error, stackTrace) {
       logger.warn('$error');
       logger.logTrace(stackTrace);
@@ -174,7 +185,10 @@ class ListCommand extends BaseFvmCommand {
       usage,
     );
 
-    if (pinned == null) {
+    if (project == null ||
+        (pinned == null && project.config?.flutter != null)) {
+      logger.warn('Unable to determine the local Flutter SDK.');
+    } else if (pinned == null) {
       logger.info(
         'Local shows the SDK pinned by the project in the current directory; '
         'none is configured here.',

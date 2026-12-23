@@ -1,159 +1,157 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:fvm/src/models/config_model.dart';
 import 'package:fvm/src/services/process_service.dart';
-import 'package:fvm/src/utils/context.dart';
 import 'package:fvm/src/utils/exceptions.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-const _roleEnvironmentKey = 'FVM_PROCESS_SERVICE_SIGNAL_ROLE';
-const _parentRole = 'parent';
-const _childRole = 'child';
-const _markerPrefix = 'FVM_SIGNAL_TEST:';
+class _SlowChild extends Fake implements Process {
+  @override
+  int get pid => 42;
 
-// The test starts this file as an FVM parent without a terminal, the way a
-// test runner or IDE starts `fvm flutter`. The parent starts the same file as
-// a signal-aware child, which stands in for the Flutter tool.
-Future<void> main() async {
-  final role = Platform.environment[_roleEnvironmentKey];
-  if (role == _parentRole) {
-    await _runParent();
-    return;
-  }
-  if (role == _childRole) {
-    await _runChild();
-    return;
-  }
+  final signals = <ProcessSignal>[];
+  final exit = Completer<int>();
 
-  for (final signal in [ProcessSignal.sigterm, ProcessSignal.sighup]) {
-    test(
-      'forwards $signal to the child and waits for its cleanup',
+  @override
+  Future<int> get exitCode => exit.future;
+
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) {
+    signals.add(signal);
+    return true;
+  }
+}
+
+void main() {
+  test('queues only the first PID signal during startup and waits for exit',
       () async {
-        final parent = await Process.start(
-          Platform.resolvedExecutable,
-          [
-            p.join(
-              Directory.current.path,
-              'test',
-              'src',
-              'services',
-              'process_service_signal_forwarding_test.dart',
-            ),
-          ],
-          environment: {
-            ...Platform.environment,
-            _roleEnvironmentKey: _parentRole,
-          },
-        );
-        final markers = <String>[];
-        final childReady = Completer<int>();
-        final stdoutDone = parent.stdout
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .where((line) => line.startsWith(_markerPrefix))
-            .map((line) => line.substring(_markerPrefix.length))
-            .forEach((marker) {
-          markers.add(marker);
-          if (marker.startsWith('CHILD_READY:')) {
-            childReady.complete(int.parse(marker.split(':').last));
-          }
-        });
-
-        final childPid = await childReady.future;
-        // Without forwarding, the orphaned child would outlive the test.
-        addTearDown(() => Process.killPid(childPid, ProcessSignal.sigkill));
-        parent.kill(signal);
-        final parentExitCode = await parent.exitCode;
-        await stdoutDone.timeout(const Duration(seconds: 10), onTimeout: () {});
-
-        expect(markers, [
-          'CHILD_READY:$childPid',
-          'CHILD_SIGNAL:$signal',
-          'CHILD_CLEANUP_DONE',
-          'PARENT_FORCE_EXIT:${128 + signal.signalNumber}',
-        ]);
-        expect(parentExitCode, 128 + signal.signalNumber);
-        expect(Process.killPid(childPid, ProcessSignal.sigcont), isFalse);
-      },
-      skip: Platform.isWindows ? 'POSIX signals required' : false,
-      timeout: const Timeout(Duration(minutes: 2)),
+    final signals = StreamController<ProcessSignal>(sync: true);
+    addTearDown(signals.close);
+    final start = Completer<Process>();
+    final child = _SlowChild();
+    final result = runWithSignals(
+      () => start.future,
+      signals: [signals.stream],
+      target: 'pid',
+      terminal: false,
     );
-  }
-}
-
-Future<void> _runParent() async {
-  final tempDirectory = await Directory.systemTemp.createTemp(
-    'fvm_process_service_signal_',
-  );
-
-  try {
-    final context = FvmContext.create(
-      debugLabel: 'process-service-signal-parent',
-      configOverrides: AppConfig(
-        cachePath: p.join(tempDirectory.path, 'cache'),
-        gitCachePath: p.join(tempDirectory.path, 'cache.git'),
-        useGitCache: false,
-        privilegedAccess: false,
-        disableUpdateCheck: true,
-      ),
-      workingDirectoryOverride: Directory.current.path,
-      appConfigPath: p.join(tempDirectory.path, 'config.json'),
-      isTest: false,
+    signals.add(ProcessSignal.sigterm);
+    signals.add(ProcessSignal.sighup);
+    start.complete(child);
+    await start.future;
+    expect(child.signals, [ProcessSignal.sigterm]);
+    signals.add(ProcessSignal.sigterm);
+    expect(signals.hasListener, isTrue);
+    child.exit.complete(37);
+    await expectLater(
+      result,
+      throwsA(isA<ForceExit>().having((e) => e.exitCode, 'status', 143)),
     );
+    expect(child.signals, [ProcessSignal.sigterm]);
+    expect(signals.hasListener, isFalse);
+  });
 
-    try {
-      final result = await context.get<ProcessService>().run(
-            Platform.resolvedExecutable,
-            args: [Platform.script.toFilePath()],
-            environment: {
-              ...Platform.environment,
-              _roleEnvironmentKey: _childRole,
-            },
-            echoOutput: true,
-            throwOnError: false,
-          );
-      stdout.writeln(
-        '${_markerPrefix}PARENT_UNEXPECTED_RESULT:${result.exitCode}',
+  for (final target in [null, 'group']) {
+    test('SIGINT during startup with target=$target', () async {
+      final signals = StreamController<ProcessSignal>(sync: true);
+      addTearDown(signals.close);
+      final child = _SlowChild();
+      final start = Completer<Process>();
+      final result = runWithSignals(
+        () => start.future,
+        signals: [signals.stream],
+        target: target,
+        terminal: true,
       );
-      exitCode = 3;
-    } on ForceExit catch (error) {
-      stdout.writeln('${_markerPrefix}PARENT_FORCE_EXIT:${error.exitCode}');
-      exitCode = error.exitCode;
-    }
-    await stdout.flush();
-  } finally {
-    await tempDirectory.delete(recursive: true);
+      // Leave the OS handler in place until a group signal can reach both.
+      expect(signals.hasListener, target != 'group');
+      if (target == null) signals.add(ProcessSignal.sigint);
+      start.complete(child);
+      await start.future;
+      if (target == 'group') signals.add(ProcessSignal.sigint);
+      child.exit.complete(0);
+      await expectLater(
+        result,
+        throwsA(isA<ForceExit>().having((e) => e.exitCode, 'status', 130)),
+      );
+      expect(child.signals, [if (target == null) ProcessSignal.sigint]);
+    });
   }
-}
 
-Future<void> _runChild() async {
-  final received = Completer<ProcessSignal>();
-  final subscriptions = [
-    for (final signal in [ProcessSignal.sigterm, ProcessSignal.sighup])
-      signal.watch().listen((signal) {
-        if (!received.isCompleted) received.complete(signal);
-      }),
-  ];
+  test('uncancelled children keep their exit status and release listeners',
+      () async {
+    final signals = StreamController<ProcessSignal>();
+    addTearDown(signals.close);
+    final child = _SlowChild()..exit.complete(37);
+    final result = await runWithSignals(
+      () async => child,
+      signals: [signals.stream],
+      target: 'pid',
+      terminal: false,
+    );
+    expect(result.exitCode, 37);
+    expect(signals.hasListener, isFalse);
+    expect(child.signals, isEmpty);
+  });
 
-  try {
-    stdout.writeln('${_markerPrefix}CHILD_READY:$pid');
-    await stdout.flush();
-    final signal = await received.future;
-
-    stdout.writeln('${_markerPrefix}CHILD_SIGNAL:$signal');
-    await stdout.flush();
-    // Stands in for Flutter stopping its frontend_server and device processes.
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-
-    stdout.writeln('${_markerPrefix}CHILD_CLEANUP_DONE');
-    await stdout.flush();
-    exitCode = 128 + signal.signalNumber;
-  } finally {
-    for (final subscription in subscriptions) {
-      await subscription.cancel();
+  test('start failure preserves the error and cancels all listeners', () async {
+    final streams = List.generate(3, (_) => StreamController<ProcessSignal>());
+    for (final stream in streams) {
+      addTearDown(stream.close);
     }
-  }
+    const error = ProcessException('missing', []);
+    await expectLater(
+      runWithSignals(
+        () => Future.error(error),
+        signals: streams.map((s) => s.stream),
+        target: 'pid',
+        terminal: false,
+      ),
+      throwsA(same(error)),
+    );
+    expect(streams.every((s) => !s.hasListener), isTrue);
+  });
+
+  group('POSIX cancellation', () {
+    late String kernel;
+    setUpAll(() async {
+      // Compile once so each case can run the real CLI in its own session.
+      final dir = await Directory.systemTemp.createTemp('fvm_signals_');
+      addTearDown(() => dir.delete(recursive: true));
+      kernel = p.join(dir.path, 'fvm.dill');
+      final build = await Process.run(Platform.resolvedExecutable, [
+        'compile',
+        'kernel',
+        'bin/main.dart',
+        '-o',
+        kernel,
+      ]);
+      expect(build.exitCode, 0, reason: '${build.stdout}\n${build.stderr}');
+    });
+
+    Future<void> check(String target, String signal,
+        [String input = 'pipe']) async {
+      final result = await Process.run('python3', [
+        p.join('test', 'support_assets', 'process_service_signals.py'),
+        Platform.resolvedExecutable,
+        kernel,
+        target,
+        signal,
+        input,
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+    }
+
+    for (final target in ['pid', 'group']) {
+      for (final signal in ['SIGTERM', 'SIGHUP', 'SIGINT']) {
+        test('$target $signal reaches the child once before cleanup',
+            () => check(target, signal));
+      }
+    }
+
+    test('PID SIGINT with /dev/null is not a terminal Ctrl+C',
+        () => check('pid', 'SIGINT', 'devnull'));
+  }, skip: Platform.isWindows ? 'POSIX signals required' : false);
 }

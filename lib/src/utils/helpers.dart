@@ -43,14 +43,14 @@ String assignVersionWeight(String version) {
     }
   }
 
-  if (version.startsWith('v')) {
-    version = version.substring(1);
+  const customPrefix = 'custom_';
+  final isCustom = version.startsWith(customPrefix);
+  if (isCustom) {
+    version = version.substring(customPrefix.length);
   }
 
-  bool isCustom = version.contains('custom_');
-
-  if (isCustom) {
-    version = version.replaceFirst('custom_', '');
+  if (version.startsWith('v')) {
+    version = version.substring(1);
   }
 
   try {

@@ -56,6 +56,14 @@ void main() {
     expect(assignVersionWeight('1.18.0-dev.5.0'), '1.18.0-dev.5.0');
     expect(assignVersionWeight('1.17.0-dev.3.1'), '1.17.0-dev.3.1');
     expect(assignVersionWeight('1.0.0-preview.1'), '1.0.0-preview.1');
+    expect(assignVersionWeight('1.0.0+rev.1'), '1.0.0+rev.1');
+  });
+
+  test('strips an optional leading v after the custom SDK prefix', () {
+    expect(assignVersionWeight('custom_v1.17.5'), '1.17.5');
+    expect(assignVersionWeight('custom_1.17.5'), '1.17.5');
+    expect(assignVersionWeight('custom_1.2.3-dev.4'), '1.2.3-dev.4');
+    expect(assignVersionWeight('custom_local'), '400.0.0');
   });
 
   group('isValidGitUrl', () {

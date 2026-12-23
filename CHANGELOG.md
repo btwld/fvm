@@ -1,3 +1,7 @@
+## Unreleased
+
+* fix: let POSIX runners set `FVM_SIGNAL_TARGET=pid` to forward cancellation sent only to FVM, or `group` to wait for cleanup without sending a second signal. Unset leaves signal handling unchanged.
+
 ## 4.3.3
 
 * fix: keep listing SDKs when FVM cannot read a registered project's pins, but suppress unused recommendations and block bulk removal. `fvm api list` and `fvm api cleanup` return `usageWarning` when pin data is incomplete (#1122)

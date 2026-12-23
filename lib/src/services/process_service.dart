@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
 import '../utils/exceptions.dart';
@@ -115,45 +116,102 @@ class ProcessService extends ContextualService {
 
       return processResult;
     }
-    StreamSubscription<ProcessSignal>? sigintSubscription;
-    var interrupted = false;
-    if (!Platform.isWindows && context.stdinHasTerminal) {
-      sigintSubscription = ProcessSignal.sigint.watch().listen((_) {
-        interrupted = true;
-      });
-    }
 
-    final Process process;
-    final int processExitCode;
-    try {
-      process = await Process.start(
-        command,
-        args,
+    // A signal event doesn't say whether the sender targeted our PID or
+    // the whole group. Never infer that from stdin or how long cleanup takes.
+    final target =
+        Platform.isWindows ? null : context.environment['FVM_SIGNAL_TARGET'];
+    final managed = target == 'pid' || target == 'group';
+    final terminal = !Platform.isWindows &&
+        context.stdinHasTerminal &&
+        (target != 'pid' || _isTty());
+    final signals = [
+      if (managed) ...[ProcessSignal.sigterm, ProcessSignal.sighup],
+      if (managed || terminal) ProcessSignal.sigint,
+    ];
+
+    // Not all /bin/sh implementations replace themselves with the command.
+    // Signal and wait for the tool itself, not an intermediate shell.
+    final exec = managed && runInShell;
+    processResult = await runWithSignals(
+      () => Process.start(
+        exec ? '/bin/sh' : command,
+        exec ? ['-c', r'exec "$@"', 'sh', command, ...args] : args,
         workingDirectory: workingDirectory,
         environment: effectiveEnvironment,
         includeParentEnvironment: !scrubGitEnv,
-        runInShell: runInShell,
+        runInShell: runInShell && !exec,
         mode: ProcessStartMode.inheritStdio,
-      );
-
-      if (interrupted) {
-        process.kill(ProcessSignal.sigint);
-      }
-      processExitCode = await process.exitCode;
-    } finally {
-      await sigintSubscription?.cancel();
-    }
-
-    if (interrupted) {
-      throw ForceExit('', 128 + ProcessSignal.sigint.signalNumber);
-    }
-
-    processResult = ProcessResult(process.pid, processExitCode, null, null);
+      ),
+      signals: signals.map((signal) => signal.watch()),
+      target: target,
+      terminal: terminal,
+    );
     if (throwOnError) {
       _throwIfProcessFailed(processResult, command, args);
     }
 
     return processResult;
+  }
+}
+
+// Dart also reports character devices such as /dev/null as terminals.
+// Only a real terminal delivers Ctrl+C to the foreground group.
+bool _isTty() {
+  try {
+    stdin.lineMode;
+    return true;
+  } on StdinException {
+    return false;
+  }
+}
+
+@visibleForTesting
+Future<ProcessResult> runWithSignals(
+  Future<Process> Function() start, {
+  required Iterable<Stream<ProcessSignal>> signals,
+  required String? target,
+  required bool terminal,
+}) async {
+  final subscriptions = <StreamSubscription<ProcessSignal>>[];
+  ProcessSignal? cancellation;
+  Process? child;
+
+  void listen() {
+    for (final stream in signals) {
+      subscriptions.add(stream.listen((signal) {
+        if (cancellation != null) return;
+        cancellation = signal;
+        // Ctrl+C already reaches the foreground process group.
+        if (target == 'pid' && !(terminal && signal == ProcessSignal.sigint)) {
+          child?.kill(signal);
+        }
+      }));
+    }
+  }
+
+  try {
+    // Don't swallow a group signal before there's a child to receive it.
+    // PID signals, on the other hand, must be queued during Process.start.
+    if (target != 'group') listen();
+    final process = await start();
+    child = process;
+    if (target == 'group') {
+      listen();
+    } else if (cancellation case final pending?) {
+      // Also preserve the existing pre-start Ctrl+C handling.
+      process.kill(pending);
+    }
+    final status = await process.exitCode;
+    if (cancellation case final signal?) {
+      throw ForceExit('', 128 + signal.signalNumber);
+    }
+
+    return ProcessResult(process.pid, status, null, null);
+  } finally {
+    await Future.wait([
+      for (final subscription in subscriptions) subscription.cancel(),
+    ]);
   }
 }
 

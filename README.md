@@ -25,44 +25,33 @@ For more information, read the [Getting Started guide](https://fvm.app/documenta
 
 ## Release Process (For Maintainers)
 
-FVM uses GitHub releases to trigger automated deployments across all platforms:
+Pushing a CLI version tag starts the [release workflow](.github/workflows/release.yml).
 
 ### Creating a New Release
 
-1. **Ensure main branch is ready**
-   - All changes merged and tested
-   - Version will be set automatically from release tag
-
-2. **Create GitHub Release**
-   - Go to [GitHub Releases](https://github.com/btwld/fvm/releases)
-   - Click "Create a new release"  
-   - Choose tag: `v4.0.0-beta.2` (follows semver with 'v' prefix)
-   - Write release notes in GitHub editor
-   - Click "Publish release"
-
-3. **Automated Deployment**
-   - [`release.yml`](.github/workflows/release.yml) triggers automatically
-   - Deploys to: pub.dev, GitHub binaries, Homebrew, Chocolatey, Docker
-   - Monitor progress in [Actions tab](https://github.com/btwld/fvm/actions)
+1. Update `pubspec.yaml` and the first heading in `CHANGELOG.md` to the same
+   version. Run `dart run build_runner build --delete-conflicting-outputs`
+   to regenerate `lib/src/version.dart`. Merge the reviewed changes and verify CI.
+2. Tag the tested commit with the version prefixed by `v` and push that tag.
+   For example, pushing `v4.3.3` starts the workflow for version `4.3.3`.
+   The release tool creates the GitHub release from the changelog.
+3. Monitor [Actions](https://github.com/btwld/fvm/actions/workflows/release.yml).
+   Check the Linux, macOS and Windows archives, pub.dev, Homebrew, Chocolatey
+   and Docker before announcing the release.
 
 > **Dart SDK requirements:** Day-to-day development now targets the
 > repository SDK constraint (`>=3.6.0 <4.0.0`). Release automation lives under
 > `tool/release_tool/` and requires Dart SDK `>=3.8.0`. CI pins this higher tool
-> chain via the `RELEASE_DART_SDK` environment variable (currently `3.9.0`) so
-> it matches the versions packaged for Homebrew and other installers.
+> chain via the `RELEASE_DART_SDK` environment variable (currently `3.9.0`).
+> The Homebrew formula selects its own Dart SDK for source builds.
 > If you run release tasks locally, switch to a Dart SDK `3.8.0` or newer
 > before executing commands from `tool/release_tool/`.
 
 ### Emergency Releases
 
-For hotfixes or emergency releases:
-1. **Update version manually** in `pubspec.yaml`
-2. **Use individual platform workflows** via manual dispatch:
-   - `deploy_homebrew.yml` for Homebrew updates
-   - `deploy_docker.yml` for Docker deployment
-   - Individual platform deployments as needed
-
-For complete emergency deployment, create a GitHub release as normal.
+Use the same tag process for hotfixes. For a failed native deployment, retry
+the failed job from the original tag run. Manual dispatch of the release
+workflow skips macOS and Windows, including Homebrew and Chocolatey.
 
 See [Workflow Documentation](.github/workflows/README.md) for detailed information.
 

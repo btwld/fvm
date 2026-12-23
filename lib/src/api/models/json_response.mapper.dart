@@ -82,6 +82,9 @@ class GetCacheVersionsResponseMapper
   static const Field<GetCacheVersionsResponse, List<String>>
       _f$unreferencedVersions =
       Field('unreferencedVersions', _$unreferencedVersions);
+  static String? _$usageWarning(GetCacheVersionsResponse v) => v.usageWarning;
+  static const Field<GetCacheVersionsResponse, String> _f$usageWarning =
+      Field('usageWarning', _$usageWarning, opt: true);
 
   @override
   final MappableFields<GetCacheVersionsResponse> fields = const {
@@ -89,14 +92,18 @@ class GetCacheVersionsResponseMapper
     #versions: _f$versions,
     #projects: _f$projects,
     #unreferencedVersions: _f$unreferencedVersions,
+    #usageWarning: _f$usageWarning,
   };
+  @override
+  final bool ignoreNull = true;
 
   static GetCacheVersionsResponse _instantiate(DecodingData data) {
     return GetCacheVersionsResponse(
         size: data.dec(_f$size),
         versions: data.dec(_f$versions),
         projects: data.dec(_f$projects),
-        unreferencedVersions: data.dec(_f$unreferencedVersions));
+        unreferencedVersions: data.dec(_f$unreferencedVersions),
+        usageWarning: data.dec(_f$usageWarning));
   }
 
   @override
@@ -169,7 +176,8 @@ abstract class GetCacheVersionsResponseCopyWith<
       {String? size,
       List<CacheFlutterVersion>? versions,
       List<String>? projects,
-      List<String>? unreferencedVersions});
+      List<String>? unreferencedVersions,
+      String? usageWarning});
   GetCacheVersionsResponseCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(
       Then<$Out2, $R2> t);
 }
@@ -205,13 +213,15 @@ class _GetCacheVersionsResponseCopyWithImpl<$R, $Out>
           {String? size,
           List<CacheFlutterVersion>? versions,
           List<String>? projects,
-          List<String>? unreferencedVersions}) =>
+          List<String>? unreferencedVersions,
+          Object? usageWarning = $none}) =>
       $apply(FieldCopyWithData({
         if (size != null) #size: size,
         if (versions != null) #versions: versions,
         if (projects != null) #projects: projects,
         if (unreferencedVersions != null)
-          #unreferencedVersions: unreferencedVersions
+          #unreferencedVersions: unreferencedVersions,
+        if (usageWarning != $none) #usageWarning: usageWarning
       }));
   @override
   GetCacheVersionsResponse $make(CopyWithData data) => GetCacheVersionsResponse(
@@ -219,7 +229,8 @@ class _GetCacheVersionsResponseCopyWithImpl<$R, $Out>
       versions: data.get(#versions, or: $value.versions),
       projects: data.get(#projects, or: $value.projects),
       unreferencedVersions:
-          data.get(#unreferencedVersions, or: $value.unreferencedVersions));
+          data.get(#unreferencedVersions, or: $value.unreferencedVersions),
+      usageWarning: data.get(#usageWarning, or: $value.usageWarning));
 
   @override
   GetCacheVersionsResponseCopyWith<$R2, GetCacheVersionsResponse, $Out2>
@@ -252,19 +263,26 @@ class GetCleanupResponseMapper extends ClassMapperBase<GetCleanupResponse> {
   static List<String> _$removable(GetCleanupResponse v) => v.removable;
   static const Field<GetCleanupResponse, List<String>> _f$removable =
       Field('removable', _$removable);
+  static String? _$usageWarning(GetCleanupResponse v) => v.usageWarning;
+  static const Field<GetCleanupResponse, String> _f$usageWarning =
+      Field('usageWarning', _$usageWarning, opt: true);
 
   @override
   final MappableFields<GetCleanupResponse> fields = const {
     #upgrades: _f$upgrades,
     #unused: _f$unused,
     #removable: _f$removable,
+    #usageWarning: _f$usageWarning,
   };
+  @override
+  final bool ignoreNull = true;
 
   static GetCleanupResponse _instantiate(DecodingData data) {
     return GetCleanupResponse(
         upgrades: data.dec(_f$upgrades),
         unused: data.dec(_f$unused),
-        removable: data.dec(_f$removable));
+        removable: data.dec(_f$removable),
+        usageWarning: data.dec(_f$usageWarning));
   }
 
   @override
@@ -329,7 +347,8 @@ abstract class GetCleanupResponseCopyWith<$R, $In extends GetCleanupResponse,
   $R call(
       {List<PatchUpgrade>? upgrades,
       List<String>? unused,
-      List<String>? removable});
+      List<String>? removable,
+      String? usageWarning});
   GetCleanupResponseCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(
       Then<$Out2, $R2> t);
 }
@@ -359,17 +378,20 @@ class _GetCleanupResponseCopyWithImpl<$R, $Out>
   $R call(
           {List<PatchUpgrade>? upgrades,
           List<String>? unused,
-          List<String>? removable}) =>
+          List<String>? removable,
+          Object? usageWarning = $none}) =>
       $apply(FieldCopyWithData({
         if (upgrades != null) #upgrades: upgrades,
         if (unused != null) #unused: unused,
-        if (removable != null) #removable: removable
+        if (removable != null) #removable: removable,
+        if (usageWarning != $none) #usageWarning: usageWarning
       }));
   @override
   GetCleanupResponse $make(CopyWithData data) => GetCleanupResponse(
       upgrades: data.get(#upgrades, or: $value.upgrades),
       unused: data.get(#unused, or: $value.unused),
-      removable: data.get(#removable, or: $value.removable));
+      removable: data.get(#removable, or: $value.removable),
+      usageWarning: data.get(#usageWarning, or: $value.usageWarning));
 
   @override
   GetCleanupResponseCopyWith<$R2, GetCleanupResponse, $Out2> $chain<$R2, $Out2>(
@@ -632,7 +654,6 @@ class GetContextResponseMapper extends ClassMapperBase<GetContextResponse> {
     if (_instance == null) {
       MapperContainer.globals.use(_instance = GetContextResponseMapper._());
       APIResponseMapper.ensureInitialized();
-      FvmContextMapper.ensureInitialized();
     }
     return _instance!;
   }
@@ -640,8 +661,8 @@ class GetContextResponseMapper extends ClassMapperBase<GetContextResponse> {
   @override
   final String id = 'GetContextResponse';
 
-  static FvmContext _$context(GetContextResponse v) => v.context;
-  static const Field<GetContextResponse, FvmContext> _f$context =
+  static Map<String, Object?> _$context(GetContextResponse v) => v.context;
+  static const Field<GetContextResponse, Map<String, Object?>> _f$context =
       Field('context', _$context);
 
   @override
@@ -708,8 +729,9 @@ extension GetContextResponseValueCopy<$R, $Out>
 
 abstract class GetContextResponseCopyWith<$R, $In extends GetContextResponse,
     $Out> implements ClassCopyWith<$R, $In, $Out> {
-  FvmContextCopyWith<$R, FvmContext, FvmContext> get context;
-  $R call({FvmContext? context});
+  MapCopyWith<$R, String, Object?, ObjectCopyWith<$R, Object?, Object?>?>
+      get context;
+  $R call({Map<String, Object?>? context});
   GetContextResponseCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(
       Then<$Out2, $R2> t);
 }
@@ -723,10 +745,11 @@ class _GetContextResponseCopyWithImpl<$R, $Out>
   late final ClassMapperBase<GetContextResponse> $mapper =
       GetContextResponseMapper.ensureInitialized();
   @override
-  FvmContextCopyWith<$R, FvmContext, FvmContext> get context =>
-      $value.context.copyWith.$chain((v) => call(context: v));
+  MapCopyWith<$R, String, Object?, ObjectCopyWith<$R, Object?, Object?>?>
+      get context => MapCopyWith($value.context,
+          (v, t) => ObjectCopyWith(v, $identity, t), (v) => call(context: v));
   @override
-  $R call({FvmContext? context}) =>
+  $R call({Map<String, Object?>? context}) =>
       $apply(FieldCopyWithData({if (context != null) #context: context}));
   @override
   GetContextResponse $make(CopyWithData data) =>

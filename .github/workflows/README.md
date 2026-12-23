@@ -12,8 +12,9 @@ matrix also exercises Windows on MCP and workflow changes or a manual run.
 To test the full CLI and MCP packages on macOS and Windows, select **native**
 in a manual **Test CLI** run or use
 `gh workflow run test.yml --ref <branch> -f native=true`. This also runs the
-SDK-tagged tests on a separate Linux runner. The job installs Flutter and
-runs one test file at a time because those tests share a Git mirror.
+live release feed and schema checks (`dart test -t network`) on a separate
+Linux runner. That job then installs Flutter and runs the SDK tests one file
+at a time because they share a Git mirror.
 
 ## Draft pull requests
 

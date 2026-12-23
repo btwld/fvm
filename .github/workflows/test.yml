@@ -306,9 +306,12 @@ jobs:
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: ${{ env.SDK_VERSION }}
+      - name: Install locked dependencies
+        run: dart pub get --enforce-lockfile
+      - name: Check the live Flutter release feed and schema
+        run: dart test -t network
       - name: Prepare a disposable Flutter installation
         run: |
-          dart pub get --enforce-lockfile
           FVM_CACHE_PATH="$RUNNER_TEMP/bootstrap" dart run bin/main.dart install stable
           echo "$RUNNER_TEMP/bootstrap/versions/stable/bin" >> "$GITHUB_PATH"
       - name: Run the real SDK tests with one shared mirror writer

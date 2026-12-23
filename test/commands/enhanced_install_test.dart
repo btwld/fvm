@@ -100,6 +100,32 @@ void main() {
     });
 
     group('Install from project configuration:', () {
+      for (final (args, :setup, :pubGet) in [
+        (['install'], setup: true, pubGet: true),
+        (['use'], setup: true, pubGet: true),
+        (['use', '--skip-pub-get'], setup: true, pubGet: false),
+        (['use', '--skip-setup'], setup: false, pubGet: false),
+        (['install', '--no-setup'], setup: false, pubGet: false),
+      ]) {
+        test('${args.join(' ')} uses the current SDK metadata', () async {
+          final project = createConfiguredProject(name: 'first_setup');
+          final context = TestFactory.fastContext(
+            workingDirectoryOverride: project.path,
+          );
+          final flutter = context.get<FlutterService>() as FakeFlutterService;
+
+          final code = await TestCommandRunner(context).run(['fvm', ...args]);
+
+          expect(code, ExitCode.success.code);
+          expect(flutter.setupVersions, [if (setup) 'stable']);
+          expect(flutter.pubGetCalls, [
+            if (pubGet) (version: 'stable', offline: true),
+          ]);
+          final version = File(p.join(project.path, '.fvm', 'version'));
+          expect(version.readAsStringSync(), setup ? '3.10.5' : 'stable');
+        });
+      }
+
       test('Install without version uses project config', () async {
         // Create a temporary directory for this test
         final tempDir = createTempDir('fvm_install_test');

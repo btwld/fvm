@@ -92,7 +92,7 @@ longer required.
 
 CLI, dependency and Docker changes trigger a read-only build. The job checks
 the complete OCI index, then runs both the Linux AMD64 and ARM64 binaries
-offline. The image labels, executable architectures and CLI versions must agree.
+offline. The image platforms, executable architectures and CLI versions must agree.
 
 On a CLI release tag, `release.yml` calls the same workflow from the tagged commit.
 The publishing job checks the same-run archive checksum and index digest before

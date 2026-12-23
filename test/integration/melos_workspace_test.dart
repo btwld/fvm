@@ -3,6 +3,7 @@
 @Tags(['integration'])
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fvm/src/models/config_model.dart';
@@ -17,7 +18,7 @@ import '../testing_utils.dart';
 
 void main() {
   for (final version in ['6.3.3', '7.8.2', '8.11.1']) {
-    test('Melos $version executes the selected Flutter SDK from a member',
+    test('Melos $version launched from a member uses the selected Flutter SDK',
         () async {
       final legacy = version.startsWith('6.');
       final dirs = TempDirectoryTracker();
@@ -79,9 +80,17 @@ ${legacy ? '' : 'workspace: [apps/client]\nmelos:\n  scripts:\n    $probe'}
       await update(project);
       expect(untouched.readAsStringSync(), before);
       expect(client.readAsStringSync(), originalMember);
-      final output = await dart(legacy ? root : member, [
-        'run',
-        'melos',
+
+      // Melos 6 members don't share the root's package resolution.
+      final config =
+          File(p.join(root.path, '.dart_tool', 'package_config.json'));
+      final packages =
+          jsonDecode(config.readAsStringSync())['packages'] as List;
+      final melos = packages.singleWhere((pkg) => pkg['name'] == 'melos');
+      final cli = config.uri.resolve("${melos['rootUri']}/bin/melos.dart");
+      final output = await dart(member, [
+        '--packages=${config.path}',
+        cli.toFilePath(),
         'run',
         'probe',
         '--no-select',

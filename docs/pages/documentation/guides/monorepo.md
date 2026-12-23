@@ -23,8 +23,11 @@ Git boundaries. To update an ancestor with a `workspace` list, FVM checks
 `resolution: workspace` and the matching entry at each level. It recognizes
 literal paths and whole-segment wildcards such as `apps/*`. For more complex
 patterns, run `fvm use` at the workspace root.
-When the files conflict and the version is unclear, or the
-selected SDK link is unavailable, FVM skips the edit.
+
+If a local `pubspec_overrides.yaml` sets or clears `workspace` or `resolution`
+at any level, FVM warns and skips the edit. FVM also skips the edit when
+conflicting files leave the Melos version unclear or the selected SDK link
+is unavailable.
 
 Changing the workspace SDK affects all members. For example, pinning an SDK
 inside `apps/client` can set the root path to `apps/client/.fvm/flutter_sdk`.

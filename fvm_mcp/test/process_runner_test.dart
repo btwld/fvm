@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -123,6 +124,27 @@ void main() {
     expect(textFrom(result), 'done');
   });
 
+  test('cancelling a direct call suppresses completion progress', () async {
+    final cancel = Completer<void>();
+    final events = <num>[];
+    final process = runner(hasSkipInput: false)
+      ..bindNotifier((event) {
+        events.add(event.progress);
+        if (event.progress == 0) cancel.complete();
+      });
+    final result = await process
+        .run(
+          ['sleep', '5'],
+          progressLabel: 'exec',
+          meta: MetaWithProgressToken(progressToken: ProgressToken('task')),
+          cancelled: cancel.future,
+        )
+        .timeout(const Duration(seconds: 3));
+    expect(result.isError, isTrue);
+    expect(textFrom(result), 'Command cancelled.');
+    expect(events, [0]);
+  });
+
   test('timeout stops the child without a fixed grace delay', () async {
     final events = <ProgressNotification>[];
     final process = runner(hasSkipInput: false)..bindNotifier(events.add);
@@ -141,6 +163,23 @@ void main() {
     expect(text, contains('Timeout after 0:00:00.100000'));
     expect(events.last.message, 'sleep timed out');
   });
+
+  for (final name in ['list', 'releases', 'cleanup']) {
+    test('api $name rejects incomplete or unexpected JSON', () async {
+      final process = runner(hasSkipInput: false);
+      for (final mode in [
+        'warning',
+        'malformed',
+        'empty',
+        'stderr',
+        'wrong-shape',
+      ]) {
+        final result = await process.runJsonApi(['api', name, mode]);
+        expect(result.isError, isTrue, reason: mode);
+        expect(textFrom(result), 'Unable to read FVM API response.');
+      }
+    });
+  }
 
   group('api context', () {
     const context = ['api', 'context'];

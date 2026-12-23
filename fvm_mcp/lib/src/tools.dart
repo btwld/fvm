@@ -8,7 +8,8 @@ import 'process_runner.dart';
 import 'public_json.dart';
 import 'version.dart';
 
-typedef _Handler = FutureOr<CallToolResult> Function(CallToolRequest);
+typedef _Handler =
+    FutureOr<CallToolResult> Function(CallToolRequest, Future<void>?);
 
 /// A version-aware set of FVM tools for a Dart agent or MCP server.
 ///
@@ -56,7 +57,11 @@ final class FvmTools {
   );
 
   /// Validate and dispatch a request. A tool that is not listed cannot run.
-  Future<CallToolResult> callTool(CallToolRequest request) async {
+  /// Complete [cancelled] to stop the running command.
+  Future<CallToolResult> callTool(
+    CallToolRequest request, {
+    Future<void>? cancelled,
+  }) async {
     try {
       final entry = _tools[request.name];
       if (entry == null) return _error('This FVM tool is unavailable.');
@@ -66,10 +71,9 @@ final class FvmTools {
       if (errors.isNotEmpty) {
         // The library's full diagnostics may include user-provided values.
         final error = errors.first;
-        final path = error.path.isEmpty ? 'arguments' : error.path.join('.');
-        return _error('Invalid $path (${error.error.name}).');
+        return _error('Invalid arguments (${error.error.name}).');
       }
-      return await entry.run(request);
+      return await entry.run(request, cancelled);
     } on ArgumentError {
       return _error('Invalid FVM arguments.');
     } on TypeError {
@@ -123,7 +127,7 @@ final class FvmTools {
           'compress': BooleanSchema(description: 'Return compact JSON'),
           ...properties,
         },
-        (call) => _runner.runJsonApi(
+        (call, cancelled) => _runner.runJsonApi(
           [
             'api',
             name,
@@ -131,6 +135,7 @@ final class FvmTools {
             ...flag(call, 'compress', '--compress'),
           ],
           meta: call.meta,
+          cancelled: cancelled,
           sanitize: sanitize == null
               ? null
               : (text) =>
@@ -208,7 +213,7 @@ final class FvmTools {
         'skip_pub_get': BooleanSchema(),
         'cwd': _cwd(),
       },
-      (call) => _run(call, 'install', [
+      (call, cancelled) => _run(call, cancelled, 'install', [
         ...maybeOne(call, 'version'),
         ...opt<bool>(
           call,
@@ -228,11 +233,13 @@ final class FvmTools {
         ),
         'cwd': _cwd(),
       },
-      (call) {
+      (call, cancelled) {
         if (boolArg(call, 'all') == true) {
           return _error('Only individual SDK removal is supported.');
         }
-        return _run(call, 'remove', [stringArg(call, 'version')!], minutes: 5);
+        return _run(call, cancelled, 'remove', [
+          stringArg(call, 'version')!,
+        ], minutes: 5);
       },
       required: ['version'],
       openWorld: false,
@@ -252,13 +259,13 @@ final class FvmTools {
         'skip_pub_get': BooleanSchema(),
         'cwd': _cwd(),
       },
-      (call) {
+      (call, cancelled) {
         final flavor = stringArg(call, 'flavor');
         final env = stringArg(call, 'env');
         if (flavor != null && env != null && flavor != env) {
           return _error('Supply either flavor or its alias env.');
         }
-        return _run(call, 'use', [
+        return _run(call, cancelled, 'use', [
           ...maybeOne(call, 'version'),
           ...flag(call, 'force', '--force'),
           ...flag(call, 'pin', '--pin'),
@@ -276,13 +283,13 @@ final class FvmTools {
         'force': BooleanSchema(),
         'unlink': BooleanSchema(),
       },
-      (call) {
+      (call, cancelled) {
         final unlink = boolArg(call, 'unlink') == true;
         final version = stringArg(call, 'version');
         if (unlink == (version != null)) {
           return _error('Supply exactly one of version or unlink=true.');
         }
-        return _run(call, 'global', [
+        return _run(call, cancelled, 'global', [
           version ?? '--unlink',
           ...flag(call, 'force', '--force'),
         ], minutes: 2);
@@ -312,7 +319,7 @@ final class FvmTools {
           args: ListSchema(items: StringSchema()),
           'cwd': _cwd(),
         },
-        (call) => _run(call, command, [
+        (call, cancelled) => _run(call, cancelled, command, [
           if (prefix != null) stringArg(call, prefix)!,
           ...listArg(call, args),
         ]),
@@ -323,6 +330,7 @@ final class FvmTools {
 
   Future<CallToolResult> _run(
     CallToolRequest call,
+    Future<void>? cancelled,
     String command,
     List<String> args, {
     int minutes = 10,
@@ -331,6 +339,7 @@ final class FvmTools {
     cwd: stringArg(call, 'cwd'),
     timeout: Duration(minutes: minutes),
     progressLabel: command,
+    cancelled: cancelled,
     meta: call.meta,
   );
 }

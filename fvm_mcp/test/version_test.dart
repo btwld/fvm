@@ -7,7 +7,7 @@ void main() {
   test('parses semver', () {
     final v = parseFvmVersionOutput('3.2.1');
     expect(v.supportsJsonApi, isTrue); // >= 3.1.2
-    expect(v.supportsSkipInput, isTrue); // >= 3.2.0
+    expect(v.supportsSkipInput, isTrue);
   });
 
   test('gates for old versions', () {
@@ -17,9 +17,9 @@ void main() {
   });
 
   test('prerelease does not satisfy exact stable threshold', () {
-    final v = parseFvmVersionOutput('3.2.0-rc.1');
+    final v = parseFvmVersionOutput('3.2.1-rc.1');
     expect(v.supportsJsonApi, isTrue); // > 3.1.2
-    expect(v.supportsSkipInput, isFalse); // prerelease of 3.2.0
+    expect(v.supportsSkipInput, isFalse);
   });
 
   test('cleanup preview requires FVM 4.3.0 or newer', () {

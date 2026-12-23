@@ -33,7 +33,44 @@ Future<void> main(List<String> args) async {
     );
     return;
   }
-  if (args.firstOrNull == 'api' && args.elementAtOrNull(1) != 'context' ||
+  if (args case ['api', 'list' || 'releases' || 'cleanup', ...]) {
+    switch (args.elementAtOrNull(2)) {
+      case 'warning':
+        stdout.writeln('private FVM_HOME warning');
+      case 'malformed':
+        stdout.write('{"private":');
+        return;
+      case 'empty':
+        return;
+      case 'stderr':
+        stderr.write('{"versions":[],"size":"private"}');
+        return;
+      case 'wrong-shape':
+        stdout.write('{"private":true}');
+        return;
+    }
+    stdout.write(
+      jsonEncode({
+        'argv': args,
+        if (args[1] == 'list') 'size': '0 B',
+        if (args[1] == 'releases') 'channels': <String, Object?>{},
+        if (args[1] != 'cleanup') 'versions': <Object?>[],
+        if (args[1] == 'cleanup') ...{
+          'upgrades': <Object?>[],
+          'unused': <String>[],
+          'removable': <String>[],
+        },
+      }),
+    );
+    return;
+  }
+  if (args case ['--fvm-skip-input', 'exec', 'slow', final String marker]) {
+    File(marker).writeAsStringSync(pid.toString());
+    await Future<void>.delayed(const Duration(seconds: 2));
+    File(marker).writeAsStringSync('finished');
+    return;
+  }
+  if (const {'flutter', 'dart', 'exec', 'spawn'}.contains(args.firstOrNull) ||
       args.firstOrNull == '--fvm-skip-input' &&
           const {
             'use',

@@ -61,7 +61,8 @@ void main() {
     for (final (release, expected) in [
       ('3.1.1', 4),
       ('3.1.2', 8),
-      ('3.2.0', 12),
+      ('3.2.0', 8),
+      ('3.2.1', 12),
       ('4.3.0-rc.1', 12),
       ('4.3.0', 13),
     ]) {
@@ -75,6 +76,28 @@ void main() {
     }
     await version('unknown');
     await expectLater(FvmTools.discover(executable: exe), throwsStateError);
+  });
+
+  test('3.2.0 hides writes and proxies without the broken flag', () async {
+    await version('3.2.0');
+    final agent = await FvmTools.discover(executable: exe, readOnly: false);
+    final names = agent.tools.map((tool) => tool.name);
+    for (final name in ['install', 'remove', 'use', 'global']) {
+      expect(names, isNot(contains('fvm.$name')));
+    }
+    for (final name in ['flutter', 'dart', 'exec', 'spawn']) {
+      final args = <String, Object?>{
+        if (name == 'exec') 'command': 'example',
+        if (name == 'spawn') 'version': 'stable',
+      };
+      final result = await agent.callTool(
+        CallToolRequest(name: 'fvm.$name', arguments: args),
+      );
+      expect(
+        jsonDecode(textOf(result)),
+        containsPair('argv', [name, ...args.values]),
+      );
+    }
   });
 
   test(

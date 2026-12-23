@@ -2,6 +2,23 @@ import 'dart:convert';
 
 typedef _Json = Map<String, Object?>;
 
+// Validate the fields common to supported CLI versions, preserving formatting
+// and additional fields. Never strip warnings to salvage JSON.
+String validatedResponse(String name, String text) {
+  final value = jsonDecode(text) as _Json;
+  final valid = switch (name) {
+    'list' => value['versions'] is List && value['size'] is String,
+    'releases' => value['versions'] is List && value['channels'] is _Json,
+    'cleanup' =>
+      value['upgrades'] is List &&
+          value['unused'] is List &&
+          value['removable'] is List,
+    _ => false,
+  };
+  if (!valid) throw const FormatException('Unexpected FVM response');
+  return text;
+}
+
 _Json _payload(String text, String key) {
   final value = jsonDecode(text) as _Json;
   return value[key] as _Json;

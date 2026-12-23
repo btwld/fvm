@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Documented a compiled stdio launcher, corrected tool availability for FVM 3.2.0 and verified API output before returning success.
+- Added request cancellation and disconnect cleanup. Malformed calls and unknown tools return sanitized JSON-RPC errors.
 - Upgraded `dart_mcp` to 0.5.2 and added strict package analysis and a CI compilation check.
 - Added the public `FvmTools` Dart library, a read-only server option and a cleanup preview for FVM 4.3.0 and newer.
 - Fixed synchronous validation failures that prevented the server from compiling. Invalid versions and conflicting options are rejected before running a command.

@@ -20,8 +20,9 @@ results won't match what `fvm flutter` reports.
 
 To inspect SDKs, project pins or cleanup candidates from an agent, use the
 [FVM MCP server or Dart library](https://github.com/btwld/fvm/tree/main/fvm_mcp).
-Start the FVM server with `--read-only` for queries. Full access lets the
-client install SDKs, change pins and execute arbitrary commands.
+Point the client at the compiled FVM server and pass `--read-only` for queries.
+The compiled executable keeps package-manager output out of the stdio protocol.
+Full access lets the client install SDKs, change pins and execute arbitrary commands.
 
 ## Point the server at the FVM-pinned SDK
 

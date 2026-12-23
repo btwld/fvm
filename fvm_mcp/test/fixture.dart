@@ -9,7 +9,7 @@ Future<String> compileFakeFvm() async {
       await tmp.delete(recursive: true);
     }
   });
-  final outName = Platform.isWindows ? 'fake_fvm.exe' : 'fake_fvm';
+  final outName = Platform.isWindows ? 'fvm.exe' : 'fvm';
   final outPath = '${tmp.path}/$outName';
 
   final result = await Process.run(Platform.resolvedExecutable, [

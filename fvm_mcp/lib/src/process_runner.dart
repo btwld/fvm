@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:dart_mcp/server.dart';
 import 'package:process/process.dart';
 
+import 'public_json.dart';
+
 class ProcessRunner {
   final String exe;
   final bool hasSkipInput;
@@ -57,6 +59,7 @@ class ProcessRunner {
     Duration timeout = const Duration(minutes: 2),
     String? progressLabel,
     MetaWithProgressToken? meta,
+    Future<void>? cancelled,
     String Function(String stdout)? sanitize,
   }) => _runCore(
     args,
@@ -64,7 +67,14 @@ class ProcessRunner {
     timeout: timeout,
     progressLabel: progressLabel,
     meta: meta,
-    sanitize: sanitize,
+    cancelled: cancelled,
+    sanitize:
+        sanitize ??
+        switch (args) {
+          ['api', 'list' || 'releases' || 'cleanup', ...] =>
+            (text) => validatedResponse(args[1], text),
+          _ => null,
+        },
   );
 
   Future<CallToolResult> run(
@@ -73,6 +83,7 @@ class ProcessRunner {
     Duration timeout = const Duration(minutes: 2),
     String? progressLabel,
     MetaWithProgressToken? meta,
+    Future<void>? cancelled,
     bool includeStderr = false,
   }) => _runCore(
     [if (hasSkipInput) '--fvm-skip-input', ...args],
@@ -80,6 +91,7 @@ class ProcessRunner {
     timeout: timeout,
     progressLabel: progressLabel,
     meta: meta,
+    cancelled: cancelled,
     includeStderr: includeStderr,
   );
 
@@ -89,6 +101,7 @@ class ProcessRunner {
     String? cwd,
     String? progressLabel,
     MetaWithProgressToken? meta,
+    Future<void>? cancelled,
     String Function(String stdout)? sanitize,
     bool includeStderr = false,
   }) async {
@@ -114,6 +127,12 @@ class ProcessRunner {
       return _error('Use a native fvm.exe for shell-sensitive arguments.');
     }
 
+    // Also remember cancellation during process startup and pipe draining.
+    var stopped = false;
+    final stop = cancelled?.then<void>(
+      (_) => stopped = true,
+      onError: (Object _) => stopped = true,
+    );
     final token = meta?.progressToken;
     void progress(int value, String message) {
       final notify = _notify;
@@ -148,9 +167,19 @@ class ProcessRunner {
           ...args,
         ],
         workingDirectory: cwd,
+        // Ask compatible POSIX FVM versions to forward signals to the proxy.
+        environment: Platform.isWindows
+            ? null
+            : const {'FVM_SIGNAL_TARGET': 'pid'},
         mode: startMode,
       );
-      final result = await _collect(proc, timeout, private: sanitize != null);
+      final result = await _collect(
+        proc,
+        timeout,
+        private: sanitize != null,
+        cancelled: stop,
+      );
+      if (stopped) return _error('Command cancelled.');
       if (result == null) {
         return _error('Unable to collect complete output from $command.');
       }
@@ -191,7 +220,7 @@ class ProcessRunner {
     } on ArgumentError {
       return _error('Invalid arguments for $command.');
     } finally {
-      progress(100, '$progressLabel $status');
+      if (!stopped) progress(100, '$progressLabel $status');
     }
   }
 
@@ -199,6 +228,7 @@ class ProcessRunner {
     Process proc,
     Duration timeout, {
     required bool private,
+    Future<void>? cancelled,
   }) async {
     // These tools are non-interactive. A child reading stdin needs EOF.
     proc.stdin.close().ignore();
@@ -218,7 +248,14 @@ class ProcessRunner {
     ]).then((_) => true, onError: (Object _) => false);
 
     try {
-      final code = await proc.exitCode.timeout(timeout);
+      final code = await Future.any<int?>([
+        proc.exitCode,
+        if (cancelled != null) cancelled.then((_) => null),
+      ]).timeout(timeout);
+      if (code == null) {
+        await _stop(proc);
+        return null;
+      }
       // A descendant can keep a pipe open after FVM itself exits.
       if (!await drained.timeout(_grace, onTimeout: () => false)) return null;
       return (code, out.toString().trimRight(), err.toString().trimRight());

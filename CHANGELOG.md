@@ -1,6 +1,13 @@
-## Unreleased
+## 4.4.0
 
-* fix: let POSIX runners set `FVM_SIGNAL_TARGET=pid` to forward cancellation sent only to FVM, or `group` to wait for cleanup without sending a second signal. Unset leaves signal handling unchanged.
+* **Script compatibility** — `fvm api context` now returns only public settings and paths. It omits `environment`, `config`, `debugLabel`, `generators` and custom Flutter URLs. Read effective settings directly from `context` and read environment variables from the calling process. The separate `fvm api project` command may still return private URLs (#1105).
+* `fvm remove` now verifies that a named version identifies one installed SDK. It leaves fork parents, linked paths and unrecognized directories untouched. Run `fvm list` to check the names of installed SDKs (#1132).
+* FVM now offers to configure the owning workspace’s `pubspec.yaml` for Melos 7 and 8 and keeps using `melos.yaml` for Melos 6. It skips the edit when workspace ownership is unclear or the selected SDK link is unusable (#1120).
+* Docker images now support Linux AMD64 and ARM64. Both variants are checked before publication (#1125).
+* Preserve inline Git settings for private project dependencies while keeping SDK operations separate (#1100, #1110).
+* Preserve prerelease labels and custom SDK versions when sorting cached SDKs and selecting the Dart launcher (#1109).
+* POSIX runners can set `FVM_SIGNAL_TARGET=pid` to forward cancellation sent only to FVM, or `group` to wait for cleanup without sending a second signal. Unset leaves signal handling unchanged (#1082).
+* Version queries no longer change FVM settings (#1105).
 
 ## 4.3.3
 

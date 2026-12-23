@@ -3,8 +3,10 @@ import 'package:pub_semver/pub_semver.dart';
 import '../models/cache_flutter_version_model.dart';
 import '../models/cleanup_model.dart';
 import '../models/project_registry_model.dart';
+import '../utils/exceptions.dart';
 import 'base_service.dart';
 import 'cache_service.dart';
+import 'git_service.dart';
 import 'project_registry_service.dart';
 import 'project_service.dart';
 
@@ -13,9 +15,8 @@ import 'project_service.dart';
 /// Patch upgrades cover exact stable releases on the same fork and major/minor
 /// line, and only when a project or the global setting still pins the older
 /// SDK. [CleanupPlan.unused] is the same unpinned set as `fvm list`.
-/// [CleanupPlan.removable] drops recommended upgrade targets so
-/// `--remove-unused` cannot delete an SDK the plan just told the user to
-/// switch to.
+/// [CleanupPlan.removable] includes only verified managed SDKs and excludes
+/// recommended upgrade targets.
 class CleanupService extends ContextualService {
   const CleanupService(super.context);
 
@@ -94,29 +95,69 @@ class CleanupService extends ContextualService {
     return actions;
   }
 
-  /// Cached patch upgrades to run by hand, and unused SDK names.
-  Future<CleanupPlan> plan() async {
-    final versions = await get<CacheService>().getAllVersions();
+  /// Read pins after any asynchronous checks so changes made during a prompt
+  /// or a Git check can still protect an SDK.
+  ({
+    List<PatchUpgrade> upgrades,
+    List<String> unused,
+    Set<String> candidates,
+    String? warning,
+  }) _recommendations(List<CacheFlutterVersion> versions) {
     final usage = get<ProjectRegistryService>().calculateUsage(
+      installed: versions,
       includeCurrent: get<ProjectService>().tryFindAncestor(),
     );
     final upgrades = _patchUpgrades(versions, usage);
     final unused = usage.unusedNames([
       for (final version in versions) version.nameWithAlias,
     ]);
-    final upgradeTargets = {
-      for (final upgrade in upgrades) upgrade.toVersion,
-    };
-    final removable = [
-      for (final name in unused)
-        if (!upgradeTargets.contains(name)) name,
-    ];
-
-    return CleanupPlan(
+    final candidates = unused.toSet()
+      ..removeAll(upgrades.map((upgrade) => upgrade.toVersion));
+    return (
       upgrades: upgrades,
       unused: unused,
-      removable: removable,
+      candidates: candidates,
+      warning: usage.warning
     );
+  }
+
+  /// Cached patch upgrades to run by hand, and unused SDK names.
+  Future<CleanupPlan> plan() async {
+    final versions = await get<CacheService>().getAllVersions();
+    final recommendations = _recommendations(versions);
+    final removable = [
+      for (final version in versions)
+        if (recommendations.candidates.contains(version.nameWithAlias) &&
+            await get<GitService>().canRemoveSdk(version))
+          version.nameWithAlias,
+    ]..sort();
+
+    return CleanupPlan(
+      upgrades: recommendations.upgrades,
+      unused: recommendations.unused,
+      removable: removable,
+      usageWarning: recommendations.warning,
+    );
+  }
+
+  /// Revalidate only the requested SDK's ownership, but refresh all pins and
+  /// patch targets for every deletion, including noninteractive cleanup.
+  Future<bool> removeIfUnused(String name) async {
+    final cache = get<CacheService>();
+    final versions = await cache.getAllVersions();
+    final version = versions.where((v) => v.nameWithAlias == name).firstOrNull;
+    if (version == null || !await get<GitService>().canRemoveSdk(version)) {
+      return false;
+    }
+
+    final recommendations = _recommendations(versions);
+    if (recommendations.warning case final warning?) {
+      throw ProjectRegistryException(warning);
+    }
+    if (!recommendations.candidates.contains(name)) return false;
+
+    await cache.remove(version);
+    return true;
   }
 }
 
@@ -128,13 +169,17 @@ class CleanupPlan {
   /// Unpinned installed names; same set as `fvm list` Unused.
   final List<String> unused;
 
-  /// [unused] minus [upgrades] targets; what `--remove-unused` deletes.
+  /// Verified managed SDKs in [unused], excluding [upgrades] targets.
   final List<String> removable;
+
+  /// Why removal is blocked, if project usage could not be verified.
+  final String? usageWarning;
 
   const CleanupPlan({
     required this.upgrades,
     required this.unused,
     required this.removable,
+    this.usageWarning,
   });
 }
 

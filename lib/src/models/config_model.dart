@@ -248,23 +248,25 @@ class ProjectConfig extends FileConfig with ProjectConfigMappable {
     super.updateMelosSettings,
   });
 
-  static ProjectConfig? loadFromDirectory(Directory directory) {
-    final configFile = File(p.join(directory.path, kFvmConfigFileName));
-
-    if (configFile.existsSync()) {
-      return ProjectConfig.fromJson(configFile.readAsStringSync());
+  /// With [strict], distinguish missing configs from inaccessible paths.
+  /// An existence check alone can hide permission failures.
+  static ProjectConfig? loadFromDirectory(
+    Directory directory, {
+    bool strict = false,
+  }) {
+    ProjectConfig? read(String path) {
+      final file = File(path);
+      if (!strict && !file.existsSync()) return null;
+      try {
+        return ProjectConfig.fromJson(file.readAsStringSync());
+      } on PathNotFoundException {
+        if (!strict || Link(path).existsSync()) rethrow;
+        return null;
+      }
     }
 
-    // Fall back to legacy config file
-    final legacyConfigFile = File(
-      p.join(directory.path, kFvmDirName, kFvmLegacyConfigFileName),
-    );
-
-    if (legacyConfigFile.existsSync()) {
-      return ProjectConfig.fromJson(legacyConfigFile.readAsStringSync());
-    }
-
-    return null;
+    return read(p.join(directory.path, kFvmConfigFileName)) ??
+        read(p.join(directory.path, kFvmDirName, kFvmLegacyConfigFileName));
   }
 
   static ProjectConfig fromJson(String json) {

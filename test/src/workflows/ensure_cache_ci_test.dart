@@ -37,6 +37,7 @@ void main() {
         mismatchCachedVersion: '3.10.5',
       );
 
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
       final mismatchedVersion = cacheService.getVersion(version);
       expect(mismatchedVersion, isNotNull);
       expect(
@@ -108,6 +109,7 @@ void main() {
         mismatchCachedVersion: '3.10.5',
       );
 
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
       final mismatchedVersion = cacheService.getVersion(version);
       expect(
         await cacheService.verifyCacheIntegrity(mismatchedVersion!),
@@ -141,6 +143,7 @@ void main() {
         mismatchCachedVersion: '3.10.5',
       );
 
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
       final mismatchedVersion = cacheService.getVersion(version);
       expect(mismatchedVersion, isNotNull);
       expect(
@@ -162,7 +165,7 @@ void main() {
       expect(
         logger.outputs.any(
           (message) => message.contains(
-            'CI/non-interactive mode: auto-selecting remove and reinstall',
+            'CI/non-interactive mode: backing up SDK before reinstalling',
           ),
         ),
         isTrue,
@@ -187,6 +190,7 @@ void main() {
         mismatchCachedVersion: '3.10.5',
       );
 
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
       final mismatchedVersion = cacheService.getVersion(version);
       expect(
         await cacheService.verifyCacheIntegrity(mismatchedVersion!),

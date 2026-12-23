@@ -1,21 +1,24 @@
-import 'dart:io';
-
+import 'package:dart_mcp/server.dart';
 import 'package:pub_semver/pub_semver.dart';
 
-const _semverPattern =
-    r'\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?';
+import 'process_runner.dart';
 
+// Locate candidates, leaving the semver grammar to Version.parse.
+const _label = r'fvm(?:\s+version)?(?:\s*:\s*|\s+)';
 final _versionLineRe = RegExp(
-  '^(?:fvm(?:\\s+version)?\\s*:?\\s*)?v?($_semverPattern)\\s*\$',
+  '^(?:$_label)?v?(\\d\\S*)\$',
   caseSensitive: false,
 );
 final _versionInlineRe = RegExp(
-  '(?:^|[^0-9A-Za-z])(?:fvm(?:\\s+version)?\\s*:?\\s*)?v?($_semverPattern)(?=\$|[^0-9A-Za-z])',
+  '\\b${_label}v?(\\d[^\\s,)\\]]*)',
   caseSensitive: false,
 );
 
 final _jsonApiMin = Version(3, 1, 2);
-final _skipInputMin = Version(3, 2, 0);
+// 3.2.0 detects the flag but still passes it to the command parser.
+final _skipInputMin = Version(3, 2, 1);
+final _noSetupMin = Version(4, 0, 1);
+final _cleanupApiMin = Version(4, 3, 0);
 
 class FvmVersion {
   final Version? semver;
@@ -38,54 +41,25 @@ class FvmVersion {
 
   bool get supportsJsonApi => _isAtLeast(_jsonApiMin);
   bool get supportsSkipInput => _isAtLeast(_skipInputMin);
+  bool get supportsNoSetup => _isAtLeast(_noSetupMin);
+  bool get supportsCleanupApi => _isAtLeast(_cleanupApiMin);
 
   @override
   String toString() => raw;
 }
 
-String _asText(Object? value) {
-  if (value is String) return value;
-  if (value is List<int>) return String.fromCharCodes(value);
-
-  return '$value';
-}
-
-Version? _parseSemver(String value) {
-  try {
-    return Version.parse(value);
-  } on FormatException {
-    return null;
-  }
-}
-
 FvmVersion parseFvmVersionOutput(String output) {
-  final text = output.trim();
-  if (text.isEmpty) return const FvmVersion.unknown();
-
-  final lines = text.split('\n').map((line) => line.trim()).toList();
-
-  // Prefer clean lines first (e.g., `4.0.5` or `fvm 4.0.5`).
-  for (final line in lines) {
-    if (line.isEmpty) continue;
-
-    final match = _versionLineRe.firstMatch(line);
-    if (match != null) {
-      final version = _parseSemver(match.group(1)!);
-      if (version != null) {
-        return FvmVersion.fromSemver(version);
-      }
-    }
-  }
-
-  // Then prefer inline matches on lines that explicitly mention FVM.
-  for (final line in lines) {
-    if (line.isEmpty || !line.toLowerCase().contains('fvm')) continue;
-
-    final match = _versionInlineRe.firstMatch(line);
-    if (match != null) {
-      final version = _parseSemver(match.group(1)!);
-      if (version != null) {
-        return FvmVersion.fromSemver(version);
+  final lines = output.split('\n').map((line) => line.trim());
+  // Prefer standalone versions. In noisy lines only trust the token
+  // immediately following the FVM label, never a Dart or Pub version.
+  for (final pattern in [_versionLineRe, _versionInlineRe]) {
+    for (final line in lines) {
+      final candidate = pattern.firstMatch(line)?.group(1);
+      if (candidate == null) continue;
+      try {
+        return FvmVersion.fromSemver(Version.parse(candidate));
+      } on FormatException {
+        continue;
       }
     }
   }
@@ -93,16 +67,16 @@ FvmVersion parseFvmVersionOutput(String output) {
   return const FvmVersion.unknown();
 }
 
-Future<FvmVersion> detectFvmVersion() async {
-  try {
-    final res = await Process.run('fvm', ['--version'], runInShell: true);
-    if (res.exitCode != 0) {
-      return const FvmVersion.unknown();
-    }
-    final combined = '${_asText(res.stdout)}\n${_asText(res.stderr)}';
-
-    return parseFvmVersionOutput(combined);
-  } catch (_) {
-    return const FvmVersion.unknown();
-  }
+Future<FvmVersion> detectFvmVersion({
+  String executable = 'fvm',
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  final runner = ProcessRunner(exe: executable, hasSkipInput: false);
+  final result = await runner.run(
+    ['--version'],
+    timeout: timeout,
+    includeStderr: true,
+  );
+  if (result.isError == true) return const FvmVersion.unknown();
+  return parseFvmVersionOutput((result.content.single as TextContent).text);
 }

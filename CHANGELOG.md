@@ -1,5 +1,23 @@
-## Unreleased
+## 4.4.0
 
+* **Script compatibility** — `fvm api context` now returns only public settings and paths. It omits `environment`, `config`, `debugLabel`, `generators` and custom Flutter URLs. Read effective settings directly from `context` and read environment variables from the calling process. The separate `fvm api project` command may still return private URLs (#1105).
+* `fvm remove` now verifies that a named version identifies one installed SDK. It leaves fork parents, linked paths and unrecognized directories untouched. Run `fvm list` to check the names of installed SDKs (#1132).
+* FVM now offers to configure the owning workspace’s `pubspec.yaml` for Melos 7 and 8 and keeps using `melos.yaml` for Melos 6. It skips the edit when workspace ownership is unclear or the selected SDK link is unusable (#1120).
+* Docker images now support Linux AMD64 and ARM64. Both variants are checked before publication (#1125).
+* Preserve inline Git settings for private project dependencies while keeping SDK operations separate (#1100, #1110).
+* Preserve prerelease labels and custom SDK versions when sorting cached SDKs and selecting the Dart launcher (#1109).
+* POSIX runners can set `FVM_SIGNAL_TARGET=pid` to forward cancellation sent only to FVM, or `group` to wait for cleanup without sending a second signal. Unset leaves signal handling unchanged (#1082).
+* Version queries no longer change FVM settings (#1105).
+
+## 4.3.3
+
+* fix: keep listing SDKs when FVM cannot read a registered project's pins, but suppress unused recommendations and block bulk removal. `fvm api list` and `fvm api cleanup` return `usageWarning` when pin data is incomplete (#1122)
+* fix: recheck project, flavor and global pins before removing each SDK. Bulk cleanup skips custom and unverified checkouts, SDKs with local Git changes, stashes or unpushed commits, and the targets of pinned aliases. Git-ignored files do not prevent removal (#1122)
+* fix: back up verified, independent SDKs before automatic repair and report the recovery path. Leave manual installations, linked worktrees and checkouts that borrow Git objects in place (#1111)
+* fix: prevent interactive repair from overwriting another installation or breaking linked Git worktrees (#1112)
+* fix: keep the Git mirror when a cached SDK or recovery copy still needs it and cannot safely detach (#1113)
+* fix: restore the terminal after cancelling an interactive prompt (#1096)
+* fix: stop repeating the custom SDK warning on every command (#1088)
 * fix: `fvm install` and `fvm use` now exit with status 65 if Flutter reports a setup failure. A mistyped command such as `fvm fluter --version` exits with status 64. Disabling VS Code updates suppresses the editor warning (#1077)
 * fix: rank the Flutter `main` channel alongside `master` when sorting SDKs and selecting the Dart launcher (#1093)
 * fix: show channel upgrades in `fvm list` only when a newer Flutter version is available (#1098, #1102)

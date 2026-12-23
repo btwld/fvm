@@ -287,21 +287,17 @@ class FvmCommandRunner extends CompletionCommandRunner<int> {
       logger.debug('');
     }
 
-    // Check for deprecated environment variables
-    _checkDeprecatedEnvironmentVariables();
-
-    final checkingForUpdate = _checkForUpdates();
-
-    // Run the command or show version
-    final int? exitCode;
-    // An unknown command (e.g. `fvm fluter --version`) lands in `rest`; let
-    // the base runner report it instead of printing the version.
+    // Version probes from agents and build scripts must not update user
+    // settings or contact pub.dev. Preserve usage errors such as fluter --version.
     if (topLevelResults['version'] == true && topLevelResults.rest.isEmpty) {
       logger.info(packageVersion);
-      exitCode = ExitCode.success.code;
-    } else {
-      exitCode = await super.runCommand(topLevelResults);
+
+      return ExitCode.success.code;
     }
+
+    _checkDeprecatedEnvironmentVariables();
+    final checkingForUpdate = _checkForUpdates();
+    final exitCode = await super.runCommand(topLevelResults);
 
     final logOutput = await checkingForUpdate;
     logOutput?.call();

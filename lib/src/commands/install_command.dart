@@ -39,6 +39,7 @@ class InstallCommand extends BaseFvmCommand {
 
   @override
   Future<int> run() async {
+    validateVersionArguments();
     final setup = boolArg('setup');
     final skipPubGet = boolArg('skip-pub-get');
 

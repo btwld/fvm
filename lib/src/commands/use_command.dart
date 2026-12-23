@@ -55,6 +55,7 @@ class UseCommand extends BaseFvmCommand {
   }
   @override
   Future<int> run() async {
+    validateVersionArguments();
     final forceOption = boolArg('force');
     final pinOption = boolArg('pin');
     final skipPubGet = boolArg('skip-pub-get');

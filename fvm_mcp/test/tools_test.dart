@@ -146,6 +146,52 @@ void main() {
     await server.done;
   });
 
+  File fakeResponse() {
+    final file = File('$exe.response');
+    addTearDown(() => file.delete());
+    return file;
+  }
+
+  test('context and project require a public identifier', () async {
+    final response = fakeResponse();
+    final agent = await FvmTools.discover(executable: exe);
+    for (final (name, key) in [
+      ('context', 'fvmVersion'),
+      ('project', 'path'),
+    ]) {
+      for (final value in [null, 1, '  ', 'https://private@host']) {
+        await response.writeAsString(
+          jsonEncode({
+            name: {'unknown': 'private', key: ?value},
+          }),
+        );
+        final result = await agent.callTool(
+          CallToolRequest(name: 'fvm.api.$name'),
+        );
+        expect(result.isError, isTrue, reason: '$name $value');
+        expect(textOf(result), isNot(contains('private')));
+      }
+    }
+  });
+
+  test('project preserves public SDK details and object pubspecs', () async {
+    final agent = await FvmTools.discover(executable: exe);
+    final project = {
+      'path': '/test',
+      'config': null,
+      'flavors': {'demo': 'stable'},
+      'pinnedVersion': {'name': 'stable', 'type': 'channel'},
+      'pubspec': {
+        'environment': {'flutter': '>=3.0.0'},
+      },
+    };
+    await fakeResponse().writeAsString(jsonEncode({'project': project}));
+    final result = await agent.callTool(
+      CallToolRequest(name: 'fvm.api.project'),
+    );
+    expect(jsonDecode(textOf(result)), {'project': project});
+  });
+
   test('legacy context and project metadata omit private content', () async {
     final agent = await FvmTools.discover(executable: exe);
     for (final compact in [true, false]) {
@@ -171,7 +217,12 @@ void main() {
             'isCI': true,
           });
         } else {
-          expect(data['project'], containsPair('path', '/test project'));
+          final project = data['project'] as Map<String, Object?>;
+          expect(project['path'], '/test project');
+          expect(jsonDecode(project['pubspec'] as String), {
+            'name': 'sample',
+            'environment': {'sdk': '^3.10.0'},
+          });
           expect(
             data['project'],
             containsPair('config', {'flutter': 'stable'}),
@@ -215,6 +266,104 @@ void main() {
     },
   );
 
+  test('install respects setup defaults across the 4.0.1 boundary', () async {
+    for (final cli in ['3.2.1', '4.0.0', '4.0.1']) {
+      await version(cli);
+      final agent = await FvmTools.discover(executable: exe, readOnly: false);
+      for (final setup in [null, true, false]) {
+        final result = await agent.callTool(
+          CallToolRequest(name: 'fvm.install', arguments: {'setup': ?setup}),
+        );
+        expect(jsonDecode(textOf(result))['argv'], [
+          '--fvm-skip-input',
+          'install',
+          if (setup == true) '--setup',
+          if (setup == false && cli == '4.0.1') '--no-setup',
+        ], reason: '$cli setup=$setup');
+      }
+    }
+  });
+
+  test(
+    'remove only dispatches for one installed SDK in the requested cwd',
+    () async {
+      final response = fakeResponse();
+      final calls = File('$exe.calls');
+      final cwd = File(exe).parent.resolveSymbolicLinksSync();
+      final agent = await FvmTools.discover(executable: exe, readOnly: false);
+      const fork = {'name': 'stable', 'fork': 'team'};
+      const sdk = {'name': 'beta', 'flutterSdkVersion': '3.38.1'};
+      Future<void> check(
+        FvmTools tools,
+        String target,
+        List<Object> versions, {
+        bool allowed = false,
+        bool cancel = false,
+      }) async {
+        await response.writeAsString(
+          jsonEncode({'versions': versions, 'size': '0 B'}),
+        );
+        await calls.writeAsString('');
+        final result = await tools.callTool(
+          CallToolRequest(
+            name: 'fvm.remove',
+            arguments: {'version': target, 'cwd': cwd},
+          ),
+          cancelled: cancel ? Future<void>.value() : null,
+        );
+        expect(result.isError == true, !allowed, reason: target);
+        final log = calls.readAsLinesSync().map(jsonDecode).toList();
+        if (allowed) {
+          expect(log, [
+            [cwd, 'api', 'list', '--skip-size-calculation', '--compress'],
+            [cwd, '--fvm-skip-input', 'remove', target],
+          ]);
+        } else {
+          expect(
+            log.every((entry) => entry[1] == 'api'),
+            isTrue,
+            reason: target,
+          );
+          expect(textOf(result), isNot(contains('private')));
+        }
+      }
+
+      for (final name in [
+        '.',
+        '..',
+        'team/..',
+        'team/.',
+        r'team\stable',
+        'team//stable',
+      ]) {
+        await check(agent, name, [
+          {'name': name},
+        ]);
+      }
+      await check(agent, 'team', [fork]);
+      await check(agent, 'team', [
+        fork,
+        {'name': 'team'},
+      ]);
+      await check(agent, 'stable', [fork]);
+      await check(agent, 'team/stable', [fork, fork]);
+      await check(agent, 'beta', [
+        sdk,
+        {'private': true},
+      ]);
+      await check(agent, 'team/stable', [fork, sdk], allowed: true);
+      await check(agent, 'beta', [sdk], cancel: true);
+      await check(agent, 'beta', [fork, sdk], allowed: true);
+
+      await version('3.2.1');
+      final legacy = await FvmTools.discover(executable: exe, readOnly: false);
+      await check(legacy, 'team', [
+        {'name': 'team', 'isSetup': false},
+      ]);
+      await check(legacy, 'beta', [sdk], allowed: true);
+    },
+  );
+
   test(
     'dispatch preserves the CLI argument boundaries and working directory',
     () async {
@@ -242,7 +391,6 @@ void main() {
               {'env': 'main', 'skip_setup': true},
               ['use', '--flavor=main', '--skip-setup'],
             ),
-            ('remove', {'version': 'team/stable'}, ['remove', 'team/stable']),
             ('global', {'unlink': true}, ['global', '--unlink']),
             (
               'exec',

@@ -68,13 +68,13 @@ Hosts that already have an MCP stream can use `FvmMcpServer.start(channel: chann
 | 3.2.1+ | `fvm.install`, `fvm.remove`, `fvm.use`, `fvm.global` | Full access, with `--fvm-skip-input` |
 | All detected versions | `fvm.flutter`, `fvm.dart`, `fvm.exec`, `fvm.spawn` | Full access |
 
-- `fvm.remove` requires one version. Bulk removal is unavailable. For `fvm.global` choose one of `version` or `unlink: true`.
+- `fvm.remove` checks the cache in the requested working directory and requires one exact installed SDK name, such as `stable` or `team/stable`. FVM 3.x also requires SDK version metadata. Bulk removal is unavailable. For `fvm.global` choose one of `version` or `unlink: true`.
 - `fvm.api.context` includes selected settings and paths. Environment variables, raw configuration and private remotes are omitted even when the installed CLI predates this protection.
 - `fvm.api.project` omits the configured Flutter remote and reduces the pubspec to name, version and SDK constraints. Always check the returned project path. FVM can resolve an ancestor or fall back to the working directory.
 - Read-only mode restricts callable tools. It does not isolate local files or the network. Paths may identify users and projects, release lookups can contact Flutter, and older FVM versions can perform startup checks. Proxy output comes from the invoked program and may contain sensitive data.
 - FVM 3.2.0 rejects `--fvm-skip-input`. Its proxies run without the flag. Use FVM 4.3.2+ for PATH fallback when no project or global SDK is selected. On 4.0.0, 4.3.0 and 4.3.1 a successful `fvm.exec` can return empty stdout in this case.
 - JSON tools report an error on malformed stdout, including legacy warnings before the JSON. Check for a deprecated `FVM_HOME` setting if this occurs.
-- Supply a progress token for updates. Send `notifications/cancelled` with the original request ID to cancel one running command. Dart hosts can pass `cancelled: completer.future` to `callTool` and complete it to request cancellation. Disconnects cancel outstanding server calls.
+- Supply a progress token for updates on mutations and proxy commands. Send `notifications/cancelled` with the original request ID to cancel one running command. Dart hosts can pass `cancelled: completer.future` to `callTool` and complete it to request cancellation. Disconnects cancel outstanding server calls.
 - Cancellation and timeouts stop the direct child. On POSIX the server requests signal forwarding from compatible FVM versions. Older CLIs, wrappers and detached descendants may leave processes running. Check project state before retrying a write. Cancellation cannot undo changes already made.
 
 ## Development and release

@@ -17,6 +17,7 @@ final _versionInlineRe = RegExp(
 final _jsonApiMin = Version(3, 1, 2);
 // 3.2.0 detects the flag but still passes it to the command parser.
 final _skipInputMin = Version(3, 2, 1);
+final _noSetupMin = Version(4, 0, 1);
 final _cleanupApiMin = Version(4, 3, 0);
 
 class FvmVersion {
@@ -40,6 +41,7 @@ class FvmVersion {
 
   bool get supportsJsonApi => _isAtLeast(_jsonApiMin);
   bool get supportsSkipInput => _isAtLeast(_skipInputMin);
+  bool get supportsNoSetup => _isAtLeast(_noSetupMin);
   bool get supportsCleanupApi => _isAtLeast(_cleanupApiMin);
 
   @override

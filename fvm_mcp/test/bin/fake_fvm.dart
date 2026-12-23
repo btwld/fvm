@@ -10,23 +10,40 @@ Future<void> main(List<String> args) async {
     );
     return;
   }
+  final response = File('${Platform.resolvedExecutable}.response');
+  if (response.existsSync()) {
+    File('${Platform.resolvedExecutable}.calls').writeAsStringSync(
+      '${jsonEncode([Directory.current.path, ...args])}\n',
+      mode: FileMode.append,
+    );
+    if (args.first == 'api') {
+      stdout.write(response.readAsStringSync());
+      return;
+    }
+  }
   if (args case ['api', 'project', ...]) {
     stdout.write(
       jsonEncode({
         'project': {
           'name': 'sample',
-          'path': args
-              .where((arg) => arg.startsWith('--path='))
-              .firstOrNull
-              ?.substring(7),
+          'unknown': 'private',
+          'path':
+              args
+                  .where((arg) => arg.startsWith('--path='))
+                  .firstOrNull
+                  ?.substring(7) ??
+              Directory.current.path,
           'config': {
             'flutter': 'stable',
+            'unknown': 'private',
+            'useGitCache': {'unexpected': 'private'},
             'flutterUrl': 'https://private@host',
             'cachePath': 'https://private/path',
           },
           'pubspec': jsonEncode({
             'name': 'sample',
             'dependencies': {'a': 'private'},
+            'environment': {'sdk': '^3.10.0', 'unknown': 'private'},
           }),
         },
       }),

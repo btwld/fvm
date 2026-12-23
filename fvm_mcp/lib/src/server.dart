@@ -27,6 +27,7 @@ final class _Pending {
 /// MCP transport for the same tools that Dart agents can use in process.
 base class FvmMcpServer extends MCPServer with ToolsSupport {
   final FvmVersion fvm;
+  bool _initializeSucceeded = false;
   final _pending = <Object, _Pending>{};
   // Associate each SDK callback with its request even when arguments match.
   final _cancellation = Map<CallToolRequest, Future<void>>.identity();
@@ -81,6 +82,13 @@ base class FvmMcpServer extends MCPServer with ToolsSupport {
     return server;
   }
 
+  @override
+  Future<InitializeResult> initialize(InitializeRequest request) async {
+    final result = await super.initialize(request);
+    _initializeSucceeded = true;
+    return result;
+  }
+
   // SDK errors can contain the original request and stack traces, including
   // for methods (e.g. initialize) handled outside the tool dispatcher.
   static void _writeSdkMessage(String line, EventSink<String> output) {
@@ -93,7 +101,7 @@ base class FvmMcpServer extends MCPServer with ToolsSupport {
         -32602 => 'Invalid params',
         _ => 'Server error',
       };
-      _error(output, id is String || id is int ? id : null, code, message);
+      _error(output, id, code, message);
       return;
     }
     output.add(line);
@@ -114,36 +122,51 @@ base class FvmMcpServer extends MCPServer with ToolsSupport {
       _error(output, null, -32600, 'Invalid request');
       return false;
     }
+    final method = message['method'];
+    final id = message['id'];
     final params = message['params'];
-    if (message['method'] == CancelledNotification.methodName) {
-      final target = params is _Json ? params['requestId'] : null;
+    if (method == InitializedNotification.methodName ||
+        method == CancelledNotification.methodName) {
       if (message.containsKey('id')) {
-        final id = message['id'];
-        _error(
-          output,
-          id is String || id is int ? id : null,
-          -32600,
-          'Invalid request',
-        );
-      } else if (target is int || target is String) {
-        _pending[target]?.cancel();
+        _error(output, id, -32600, 'Invalid request');
+        return false;
       }
+      if (method == InitializedNotification.methodName) {
+        // The SDK's ready flag records only the acknowledgement.
+        return _initializeSucceeded && !ready;
+      }
+      final target = params is _Json ? params['requestId'] : null;
+      if (target is int || target is String) _pending[target]?.cancel();
       return false;
     }
-    if (message['method'] != CallToolRequest.methodName) return true;
-    // A notification must never start a command.
+    if (method != InitializeRequest.methodName &&
+        method != ListToolsRequest.methodName &&
+        method != CallToolRequest.methodName) {
+      return true;
+    }
     if (!message.containsKey('id')) return false;
-    final id = message['id'];
     if (id == null ||
         (id is! String && id is! int) ||
         _pending.containsKey(id)) {
       _error(output, null, -32600, 'Invalid request');
       return false;
     }
+    if (method == InitializeRequest.methodName) {
+      if (params case {
+        'protocolVersion': String(),
+        'capabilities': _Json(),
+        'clientInfo': {'name': String(), 'version': String()},
+      }) {
+        return true;
+      }
+      _error(output, id, -32602, 'Invalid params');
+      return false;
+    }
     if (!ready) {
       _error(output, id, -32600, 'Server not initialized');
       return false;
     }
+    if (method == ListToolsRequest.methodName) return true;
     if (params is! _Json ||
         params['name'] is! String ||
         (params.containsKey('arguments') && params['arguments'] is! _Json) ||
@@ -212,7 +235,7 @@ base class FvmMcpServer extends MCPServer with ToolsSupport {
     output.add(
       jsonEncode({
         'jsonrpc': '2.0',
-        'id': id,
+        'id': id is String || id is int ? id : null,
         'error': {'code': code, 'message': message},
       }),
     );

@@ -148,7 +148,7 @@ final class FvmTools {
 
     query(
       'list',
-      'List cached Flutter SDKs and project usage as JSON',
+      'List cached Flutter SDKs as JSON, including project usage when available',
       properties: {
         'skip_size_calculation': BooleanSchema(
           description: 'Skip disk size calculation for large caches',
@@ -215,11 +215,9 @@ final class FvmTools {
       },
       (call, cancelled) => _run(call, cancelled, 'install', [
         ...maybeOne(call, 'version'),
-        ...opt<bool>(
-          call,
-          'setup',
-          (setup) => [setup ? '--setup' : '--no-setup'],
-        ),
+        ...flag(call, 'setup', '--setup'),
+        if (fvm.supportsNoSetup && boolArg(call, 'setup') == false)
+          '--no-setup',
         ...flag(call, 'skip_pub_get', '--skip-pub-get'),
       ], minutes: 15),
     );
@@ -233,14 +231,7 @@ final class FvmTools {
         ),
         'cwd': _cwd(),
       },
-      (call, cancelled) {
-        if (boolArg(call, 'all') == true) {
-          return _error('Only individual SDK removal is supported.');
-        }
-        return _run(call, cancelled, 'remove', [
-          stringArg(call, 'version')!,
-        ], minutes: 5);
-      },
+      _remove,
       required: ['version'],
       openWorld: false,
     );
@@ -297,6 +288,39 @@ final class FvmTools {
     );
   }
 
+  Future<CallToolResult> _remove(
+    CallToolRequest call,
+    Future<void>? cancelled,
+  ) async {
+    final target = stringArg(call, 'version')!;
+    final cwd = stringArg(call, 'cwd');
+    if (boolArg(call, 'all') == true || !_sdkName.hasMatch(target)) {
+      return _error('Only individual SDK removal is supported.');
+    }
+
+    // The CLI can resolve a cache container as a version. Verify the exact
+    // SDK in the same project before asking it to delete anything.
+    final check = await _runner.runJsonApi(
+      const ['api', 'list', '--skip-size-calculation', '--compress'],
+      cwd: cwd,
+      cancelled: cancelled,
+      sanitize: (text) => installedSdk(text, target, legacy: fvm.major < 4),
+    );
+    if (check.isError == true) {
+      return _error(
+        'Cannot verify a single installed SDK. Check fvm.api.list.',
+      );
+    }
+    return _runner.run(
+      ['remove', target],
+      cwd: cwd,
+      timeout: const Duration(minutes: 5),
+      progressLabel: 'remove',
+      cancelled: cancelled,
+      meta: call.meta,
+    );
+  }
+
   void _registerProxies() {
     for (final command in ['flutter', 'dart', 'exec', 'spawn']) {
       final prefix = switch (command) {
@@ -343,6 +367,10 @@ final class FvmTools {
     meta: call.meta,
   );
 }
+
+// One cache slot, optionally under a fork. Fork slots omit the channel.
+const _slot = r'\w(?:[\w.+-]*[\w+-])?';
+final _sdkName = RegExp('^$_slot(?:/$_slot|@\\w+)?\$');
 
 // FVM parses leading dashes as CLI options, including remove --all.
 StringSchema _version() => StringSchema(

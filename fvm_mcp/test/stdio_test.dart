@@ -11,6 +11,11 @@ typedef _Json = Map<String, Object?>;
 void main() {
   late Directory bin;
   late String executable;
+  const initParams = {
+    'protocolVersion': '2025-11-25',
+    'clientInfo': {'name': 'stdio-test', 'version': '1'},
+    'capabilities': <String, Object?>{},
+  };
 
   setUpAll(() async {
     final fvm = await compileFakeFvm();
@@ -36,21 +41,89 @@ void main() {
     addTearDown(() => process.kill());
     final client = _Client(process);
     if (!initialize) return client;
-    client.send(
-      'initialize',
-      id: 1,
-      params: {
-        'protocolVersion': '2025-11-25',
-        'clientInfo': {'name': 'stdio-test', 'version': '1'},
-        'capabilities': <String, Object?>{},
-      },
-    );
+    client.send('initialize', id: 1, params: initParams);
     final init = await client.next();
     expect(init['id'], 1);
     expect(init['result'], containsPair('protocolVersion', '2025-11-25'));
     client.send('notifications/initialized');
     return client;
   }
+
+  _Json slowExec(File marker) => {
+    'name': 'fvm.exec',
+    'arguments': {
+      'command': 'slow',
+      'args': [marker.path],
+    },
+  };
+
+  Future<void> expectToolsBlocked(_Client client, int id) async {
+    final marker = File('${bin.path}/blocked-$id');
+    client.send('tools/call', id: id, params: slowExec(marker));
+    final response = await client.next();
+    expect(await marker.exists(), isFalse);
+    expect(response['id'], id);
+    expect(response['error'], containsPair('code', -32600));
+    client.send('tools/list', id: 'list-$id');
+    expect((await client.next())['error'], containsPair('code', -32600));
+  }
+
+  test('an early notification cannot acknowledge a later initialize', () async {
+    final client = await launch(readOnly: false, initialize: false);
+    client.send('notifications/initialized');
+    await expectToolsBlocked(client, 1);
+    client.send('initialize', id: 2, params: initParams);
+    expect((await client.next())['result'], contains('protocolVersion'));
+    await expectToolsBlocked(client, 3);
+    client.send('notifications/initialized', id: 4);
+    expect((await client.next())['error'], containsPair('code', -32600));
+    await expectToolsBlocked(client, 5);
+    client.send('notifications/initialized');
+    client.send('tools/call', id: 6, params: {'name': 'fvm.api.list'});
+    expect((await client.next())['result'], contains('content'));
+    await client.close();
+  });
+
+  test('initialize requires a request id and client details', () async {
+    final client = await launch(readOnly: false, initialize: false);
+    client.send('initialize', params: initParams);
+    client.send('initialize', id: 1.5, params: initParams);
+    final badId = await client.next();
+    expect(badId['id'], isNull);
+    expect(badId['error'], containsPair('code', -32600));
+    client.send(
+      'initialize',
+      id: 1,
+      params: {
+        ...initParams,
+        'clientInfo': {'name': 'partial'},
+      },
+    );
+    expect((await client.next())['error'], containsPair('code', -32602));
+    client.send('notifications/initialized');
+    await expectToolsBlocked(client, 6);
+    await client.close();
+  });
+
+  test('acknowledging a failed initialize cannot launch commands', () async {
+    final client = await launch(readOnly: false, initialize: false);
+    client.send(
+      'initialize',
+      id: 1,
+      params: {
+        ...initParams,
+        'capabilities': {
+          'roots': {'listChanged': 'private'},
+        },
+      },
+    );
+    final failure = await client.next();
+    expect(failure['error'], contains('code'));
+    expect(failure.toString(), isNot(matches('private|package:|stack|data:')));
+    client.send('notifications/initialized');
+    await expectToolsBlocked(client, 2);
+    await client.close();
+  });
 
   test(
     'compiled launcher speaks only JSON-RPC on cold and warm starts',
@@ -134,10 +207,12 @@ void main() {
   test('cancellation with an id is an invalid request', () async {
     final client = await launch();
     client.send('notifications/cancelled', id: 2, params: {'requestId': 1});
+    client.send('notifications/cancelled', id: ['private']);
     client.send('tools/list', id: 3);
     final response = await client.next();
     expect(response['id'], 2);
     expect(response['error'], containsPair('code', -32600));
+    expect(await client.next(), containsPair('id', null));
     expect((await client.next())['id'], 3);
     await client.close();
   });
@@ -151,11 +226,7 @@ void main() {
         'tools/call',
         id: 'slow',
         params: {
-          'name': 'fvm.exec',
-          'arguments': {
-            'command': 'slow',
-            'args': [marker.path],
-          },
+          ...slowExec(marker),
           '_meta': {'progressToken': 7},
         },
       );

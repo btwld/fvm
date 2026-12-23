@@ -210,6 +210,7 @@ Future<void> main(List<String> args) async {
       final usage = service.calculateUsage();
       expect(usage.countFor('stable'), 0);
       expect(usage.projectPaths, isEmpty);
+      expect(usage.isUnused('stable'), isTrue);
       expect(registeredPaths(context), hasLength(2));
 
       final current = createConfiguredProject(name: 'current');
@@ -218,7 +219,7 @@ Future<void> main(List<String> args) async {
       expect(registeredPaths(context), [current.resolveSymbolicLinksSync()]);
     });
 
-    test('skips a project whose config is valid JSON of the wrong shape', () {
+    test('retains malformed configs until pins can be read again', () {
       final context = TestFactory.fastContext();
       final good = createConfiguredProject(name: 'good');
       final broken = createConfiguredProject(name: 'broken');
@@ -232,9 +233,60 @@ Future<void> main(List<String> args) async {
       final usage = service.calculateUsage();
       expect(usage.countFor('stable'), 1);
       expect(usage.projectPaths, [good.resolveSymbolicLinksSync()]);
+      expect(usage.isUnused('beta'), isFalse);
+
+      service.track(Project.loadFromDirectory(good));
+      expect(registeredPaths(context),
+          contains(broken.resolveSymbolicLinksSync()));
+      createProjectConfig(const ProjectConfig(flutter: 'beta'), broken);
+      final repaired = service.calculateUsage();
+      expect(repaired.countFor('beta'), 1);
+      expect(repaired.isUnused('3.10.0'), isTrue);
     });
 
-    test('ignores pins that cannot be parsed', () {
+    test('does not treat an unreadable registry as empty', () {
+      final context = TestFactory.fastContext();
+      Directory(context.projectsRegistryPath).createSync(recursive: true);
+      final service = context.get<ProjectRegistryService>();
+
+      expect(service.calculateUsage, throwsA(isA<ProjectRegistryException>()));
+    });
+
+    test('distinguishes an unreadable config path from a missing file', () {
+      final context = TestFactory.fastContext();
+      final project = Project.loadFromDirectory(
+          createConfiguredProject(name: 'unreadable'));
+      final service = context.get<ProjectRegistryService>()..track(project);
+      File(project.configPath).deleteSync();
+      Directory(project.configPath).createSync();
+
+      expect(service.calculateUsage().isUnused('stable'), isFalse);
+      service.track(
+          Project.loadFromDirectory(createConfiguredProject(name: 'other')));
+      expect(registeredPaths(context),
+          contains(Directory(project.path).resolveSymbolicLinksSync()));
+    });
+
+    test('checks a legacy config when the modern file is missing', () {
+      final context = TestFactory.fastContext();
+      final project = Project.loadFromDirectory(
+        createConfiguredProject(name: 'legacy'),
+      );
+      final service = context.get<ProjectRegistryService>()..track(project);
+      File(project.configPath).deleteSync();
+      final legacy = File(project.legacyConfigPath)
+        ..createSync(recursive: true);
+      legacy.writeAsStringSync('{');
+
+      expect(service.calculateUsage().isUnused('beta'), isFalse);
+
+      legacy.writeAsStringSync('{"flutterSdkVersion":"stable"}');
+      final usage = service.calculateUsage();
+      expect(usage.countFor('stable'), 1);
+      expect(usage.isUnused('beta'), isTrue);
+    });
+
+    test('keeps valid flavor pins when another pin cannot be parsed', () {
       final context = TestFactory.fastContext();
       final projectDir = createConfiguredProject(name: 'invalid');
       final service = context.get<ProjectRegistryService>();
@@ -246,6 +298,7 @@ Future<void> main(List<String> args) async {
       final usage = service.calculateUsage();
       expect(usage.countFor('beta'), 1);
       expect(usage.projectReferencesByVersion.keys, ['beta']);
+      expect(usage.isUnused('stable'), isFalse);
     });
 
     test('matches a forked channel-qualified pin to its installed SDK',

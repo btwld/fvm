@@ -1,471 +1,252 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:async/async.dart' show StreamSinkTransformer;
 import 'package:dart_mcp/server.dart';
 import 'package:stream_channel/stream_channel.dart';
 
-import 'arg_utils.dart';
-import 'process_runner.dart';
+import 'tools.dart';
 import 'version.dart';
 
-const String _serverName = 'fvm-mcp';
 const String _serverVersion = String.fromEnvironment(
   'FVM_MCP_VERSION',
   defaultValue: '0.0.1-alpha.1',
 );
-final _readOnlyToolAnnotations = ToolAnnotations(
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-);
-final _mutatingToolAnnotations = ToolAnnotations(
-  readOnlyHint: false,
-  destructiveHint: true,
-  idempotentHint: false,
-  openWorldHint: false,
-);
-final _proxyToolAnnotations = ToolAnnotations(
-  readOnlyHint: false,
-  destructiveHint: true,
-  idempotentHint: false,
-  openWorldHint: true,
-);
 
-/// MCP server exposing FVM as tools.
-/// Requires FVM on PATH. Tools are gated by detected version.
+typedef _Json = Map<String, Object?>;
+
+final class _Pending {
+  final cancelled = Completer<void>();
+  late final Future<void> done;
+
+  void cancel() {
+    if (!cancelled.isCompleted) cancelled.complete();
+  }
+}
+
+/// MCP transport for the same tools that Dart agents can use in process.
 base class FvmMcpServer extends MCPServer with ToolsSupport {
   final FvmVersion fvm;
-  final ProcessRunner _runner;
+  bool _initializeSucceeded = false;
+  final _pending = <Object, _Pending>{};
+  // Associate each SDK callback with its request even when arguments match.
+  final _cancellation = Map<CallToolRequest, Future<void>>.identity();
 
-  FvmMcpServer._({
-    required Implementation implementation,
-    required StreamChannel<String> channel,
-    required this.fvm,
-    required ProcessRunner runner,
-  }) : _runner = runner,
-       super.fromStreamChannel(
-         channel,
-         implementation: implementation,
-         instructions:
-             'Use tools under the fvm.* namespace. Read-only JSON via fvm api; '
-             'mutations are non-interactive where supported. '
-             'Server v${implementation.version}. Detected FVM: ${fvm.raw}.',
-       );
+  FvmMcpServer._(super.channel, FvmTools tools)
+    : fvm = tools.fvm,
+      super.fromStreamChannel(
+        implementation: Implementation(
+          name: 'fvm-mcp',
+          version: _serverVersion,
+        ),
+        instructions:
+            'Use the listed fvm.* tools with FVM ${tools.fvm}. '
+            'Check project and SDK selection before changing state.',
+      ) {
+    for (final tool in tools.tools) {
+      // The library validates every call, including calls made without MCP.
+      registerTool(
+        tool,
+        (request) => tools.callTool(request, cancelled: _cancellation[request]),
+        validateArguments: false,
+      );
+    }
+  }
 
-  /// Create, detect FVM version, then return a ready server.
+  /// Start a server with the standalone tool set. Set [readOnly] to disable
+  /// both mutations and arbitrary command execution.
   static Future<FvmMcpServer> start({
     required StreamChannel<String> channel,
+    String executable = 'fvm',
+    bool readOnly = false,
   }) async {
-    final detected = await detectFvmVersion();
-    if (detected.isUnknown) {
-      throw StateError(
-        'Unable to detect FVM semver from `fvm --version`. '
-        'Ensure FVM is on PATH and returns a semantic version.',
-      );
+    late final FvmMcpServer server;
+    final tools = await FvmTools.discover(
+      executable: executable,
+      readOnly: readOnly,
+      onProgress: (notification) => server.notifyProgress(notification),
+    );
+    server = FvmMcpServer._(
+      channel
+          .changeStream(
+            (input) =>
+                input.where((line) => server._forward(line, channel.sink)),
+          )
+          .transformSink(
+            StreamSinkTransformer<String, String>.fromHandlers(
+              handleData: _writeSdkMessage,
+            ),
+          ),
+      tools,
+    );
+    return server;
+  }
+
+  @override
+  Future<InitializeResult> initialize(InitializeRequest request) async {
+    final result = await super.initialize(request);
+    _initializeSucceeded = true;
+    return result;
+  }
+
+  // SDK errors can contain the original request and stack traces, including
+  // for methods (e.g. initialize) handled outside the tool dispatcher.
+  static void _writeSdkMessage(String line, EventSink<String> output) {
+    final envelope = line.contains('"error"') ? jsonDecode(line) : null;
+    if (envelope case {'error': {'code': final int code}, 'id': final id}) {
+      final message = switch (code) {
+        -32700 => 'Parse error',
+        -32600 => 'Invalid request',
+        -32601 => 'Method not found',
+        -32602 => 'Invalid params',
+        _ => 'Server error',
+      };
+      _error(output, id, code, message);
+      return;
     }
-
-    final impl = Implementation(name: _serverName, version: _serverVersion);
-    final server = FvmMcpServer._(
-      implementation: impl,
-      channel: channel,
-      fvm: detected,
-      runner: ProcessRunner(
-        exe: 'fvm',
-        hasSkipInput: detected.supportsSkipInput,
-      ),
-    );
-    server._runner.bindNotifier(server.notifyProgress);
-
-    return server.._registerTools();
+    output.add(line);
   }
 
-  // ---- Registration ----
-
-  void _registerTools() {
-    _registerJsonApiTools();
-    _registerMutatingTools();
-    _registerProxyTools();
-  }
-
-  void _registerJsonApiTools() {
-    // JSON API (>= 3.1.2)
-    if (fvm.supportsJsonApi) {
-      _tool(
-        name: 'fvm.api.list',
-        desc: 'JSON: list cached Flutter SDKs',
-        annotations: _readOnlyToolAnnotations,
-        schema: ObjectSchema(
-          properties: {
-            'compress': BooleanSchema(
-              description: 'Return minified JSON without formatting',
-            ),
-            'skip_size_calculation': BooleanSchema(
-              description:
-                  'Skip calculating SDK disk sizes for faster response',
-            ),
-          },
-          additionalProperties: false,
-        ),
-        run: (call) => _runner.runJsonApi([
-          'api',
-          'list',
-          ...flag(call, 'compress', '--compress'),
-          ...flag(call, 'skip_size_calculation', '--skip-size-calculation'),
-        ], meta: call.meta),
-      );
-
-      _tool(
-        name: 'fvm.api.releases',
-        desc: 'JSON: available Flutter releases',
-        annotations: _readOnlyToolAnnotations,
-        schema: ObjectSchema(
-          properties: {
-            'compress': BooleanSchema(
-              description: 'Return minified JSON without formatting',
-            ),
-            'limit': IntegerSchema(minimum: 1),
-            'filter_channel': StringSchema(
-              description: 'Optional channel filter: stable|beta|dev',
-            ),
-          },
-          additionalProperties: false,
-        ),
-        run: (call) => _runner.runJsonApi([
-          'api',
-          'releases',
-          ...opt(call, 'limit', (v) => ['--limit', '$v']),
-          ...opt(call, 'filter_channel', (v) => ['--filter-channel', '$v']),
-          ...flag(call, 'compress', '--compress'),
-        ], meta: call.meta),
-      );
-
-      _tool(
-        name: 'fvm.api.context',
-        desc: 'JSON: FVM configuration, cache paths, and environment info',
-        annotations: _readOnlyToolAnnotations,
-        schema: ObjectSchema(
-          properties: {
-            'compress': BooleanSchema(
-              description: 'Return minified JSON without formatting',
-            ),
-          },
-          additionalProperties: false,
-        ),
-        run: (call) => _runner.runJsonApi([
-          'api',
-          'context',
-          ...flag(call, 'compress', '--compress'),
-        ], meta: call.meta),
-      );
-
-      _tool(
-        name: 'fvm.api.project',
-        desc: 'JSON: project config',
-        annotations: _readOnlyToolAnnotations,
-        schema: ObjectSchema(
-          properties: {
-            'path': StringSchema(description: 'Path to the Flutter project'),
-            'compress': BooleanSchema(
-              description: 'Return minified JSON without formatting',
-            ),
-          },
-          additionalProperties: false,
-        ),
-        run: (call) => _runner.runJsonApi([
-          'api',
-          'project',
-          ...opt(call, 'path', (v) => ['--path', '$v']),
-          ...flag(call, 'compress', '--compress'),
-        ], meta: call.meta),
-      );
+  // dart_mcp 0.5.2 drops the JSON-RPC id before calling tool handlers.
+  // Retain it for cancellation, and reject malformed calls before the SDK
+  // can echo the request or internal exceptions in a protocol error.
+  bool _forward(String line, StreamSink<String> output) {
+    final Object? message;
+    try {
+      message = jsonDecode(line);
+    } on FormatException {
+      _error(output, null, -32700, 'Parse error');
+      return false;
     }
-  }
-
-  void _registerMutatingTools() {
-    // Mutating tools (require non-interactive support in FVM >= 3.2.0)
-    if (fvm.supportsSkipInput) {
-      _tool(
-        name: 'fvm.install',
-        desc: 'Install a Flutter SDK into cache (state-changing)',
-        annotations: _mutatingToolAnnotations,
-        schema: ObjectSchema(
-          properties: {
-            'version': StringSchema(),
-            'setup': BooleanSchema(
-              description:
-                  'true -> --setup, false -> --no-setup (if supported)',
-            ),
-            'skip_pub_get': BooleanSchema(),
-            'cwd': StringSchema(),
-          },
-          additionalProperties: false,
-        ),
-        run: (call) => _runner.run(
-          [
-            'install',
-            ...maybeOne(call, 'version'),
-            ...opt<bool>(call, 'setup', (s) => [s ? '--setup' : '--no-setup']),
-            ...flag(call, 'skip_pub_get', '--skip-pub-get'),
-          ],
-          cwd: stringArg(call, 'cwd'),
-          // installs can be long
-          timeout: const Duration(minutes: 15),
-          progressLabel: 'install',
-          meta: call.meta,
-        ),
-      );
-
-      _tool(
-        name: 'fvm.remove',
-        desc: 'Remove SDK(s) from cache (state-changing)',
-        annotations: _mutatingToolAnnotations,
-        schema: ObjectSchema(
-          properties: {
-            'version': StringSchema(),
-            'all': BooleanSchema(),
-            'cwd': StringSchema(),
-          },
-          additionalProperties: false,
-        ),
-        run: (call) {
-          final all = boolArg(call, 'all') ?? false;
-          final version = stringArg(call, 'version');
-          if (all) {
-            return _error(
-              'fvm.remove with "all=true" is not supported in MCP '
-              'non-interactive mode. Remove a specific version instead.',
-            );
-          }
-
-          if (version == null) {
-            return _error('Missing args: set "version".');
-          }
-
-          return _runner.run(
-            ['remove', version],
-            cwd: stringArg(call, 'cwd'),
-            timeout: const Duration(minutes: 5),
-            progressLabel: 'remove',
-            meta: call.meta,
-          );
-        },
-      );
-
-      _tool(
-        name: 'fvm.use',
-        desc: 'Set SDK for current project (state-changing)',
-        annotations: _mutatingToolAnnotations,
-        schema: ObjectSchema(
-          properties: {
-            'version': StringSchema(),
-            'force': BooleanSchema(),
-            'pin': BooleanSchema(
-              description:
-                  'Pin to exact version, preventing automatic upgrades',
-            ),
-            'flavor': StringSchema(
-              description: 'Named SDK configuration variant for the project',
-            ),
-            'env': StringSchema(
-              description:
-                  'Environment name for multi-environment project setups',
-            ),
-            'skip_setup': BooleanSchema(),
-            'skip_pub_get': BooleanSchema(),
-            'cwd': StringSchema(
-              description: 'Working directory for the command',
-            ),
-          },
-          additionalProperties: false,
-        ),
-        run: (call) => _runner.run(
-          [
-            'use',
-            ...maybeOne(call, 'version'),
-            ...flag(call, 'force', '--force'),
-            ...flag(call, 'pin', '--pin'),
-            ...opt(call, 'flavor', (v) => ['--flavor', '$v']),
-            ...opt(call, 'env', (v) => ['--env', '$v']),
-            ...flag(call, 'skip_setup', '--skip-setup'),
-            ...flag(call, 'skip_pub_get', '--skip-pub-get'),
-          ],
-          cwd: stringArg(call, 'cwd'),
-          timeout: const Duration(minutes: 10),
-          progressLabel: 'use',
-          meta: call.meta,
-        ),
-      );
-
-      _tool(
-        name: 'fvm.global',
-        desc: 'Set/unlink global SDK (state-changing)',
-        annotations: _mutatingToolAnnotations,
-        schema: ObjectSchema(
-          properties: {
-            'version': StringSchema(),
-            'force': BooleanSchema(),
-            'unlink': BooleanSchema(),
-          },
-          additionalProperties: false,
-        ),
-        run: (call) {
-          final unlink = boolArg(call, 'unlink') == true;
-          final version = stringArg(call, 'version');
-          final target = unlink ? '--unlink' : version;
-          if (target == null) {
-            return _error('Missing args: set "version" or "unlink=true".');
-          }
-
-          return _runner.run(
-            ['global', target, ...flag(call, 'force', '--force')],
-            timeout: const Duration(minutes: 2),
-            progressLabel: 'global',
-            meta: call.meta,
-          );
-        },
-      );
+    if (message is! _Json || message['jsonrpc'] != '2.0') {
+      _error(output, null, -32600, 'Invalid request');
+      return false;
     }
+    final method = message['method'];
+    final id = message['id'];
+    final params = message['params'];
+    if (method == InitializedNotification.methodName ||
+        method == CancelledNotification.methodName) {
+      if (message.containsKey('id')) {
+        _error(output, id, -32600, 'Invalid request');
+        return false;
+      }
+      if (method == InitializedNotification.methodName) {
+        // The SDK's ready flag records only the acknowledgement.
+        return _initializeSucceeded && !ready;
+      }
+      final target = params is _Json ? params['requestId'] : null;
+      if (target is int || target is String) _pending[target]?.cancel();
+      return false;
+    }
+    if (method != InitializeRequest.methodName &&
+        method != ListToolsRequest.methodName &&
+        method != CallToolRequest.methodName) {
+      return true;
+    }
+    if (!message.containsKey('id')) return false;
+    if (id == null ||
+        (id is! String && id is! int) ||
+        _pending.containsKey(id)) {
+      _error(output, null, -32600, 'Invalid request');
+      return false;
+    }
+    if (method == InitializeRequest.methodName) {
+      if (params case {
+        'protocolVersion': String(),
+        'capabilities': _Json(),
+        'clientInfo': {'name': String(), 'version': String()},
+      }) {
+        return true;
+      }
+      _error(output, id, -32602, 'Invalid params');
+      return false;
+    }
+    if (!ready) {
+      _error(output, id, -32600, 'Server not initialized');
+      return false;
+    }
+    if (method == ListToolsRequest.methodName) return true;
+    if (params is! _Json ||
+        params['name'] is! String ||
+        (params.containsKey('arguments') && params['arguments'] is! _Json) ||
+        (params.containsKey('_meta') && params['_meta'] is! _Json)) {
+      _error(output, id, -32602, 'Invalid tool parameters');
+      return false;
+    }
+    final pending = _pending[id] = _Pending();
+    pending.done = _dispatch(id, params, pending, output);
+    return false;
   }
 
-  void _registerProxyTools() {
-    // Proxies
-    _tool(
-      name: 'fvm.flutter',
-      desc: 'Run flutter with the resolved project SDK',
-      annotations: _proxyToolAnnotations,
-      schema: ObjectSchema(
-        properties: {
-          'args': ListSchema(items: StringSchema()),
-          'cwd': StringSchema(),
-        },
-        additionalProperties: false,
-      ),
-      run: (call) => _runner.run(
-        ['flutter', ...listArg(call, 'args')],
-        cwd: stringArg(call, 'cwd'),
-        timeout: const Duration(minutes: 10),
-        progressLabel: 'flutter',
-        meta: call.meta,
-      ),
-    );
-
-    _tool(
-      name: 'fvm.dart',
-      desc: 'Run dart with the resolved project SDK',
-      annotations: _proxyToolAnnotations,
-      schema: ObjectSchema(
-        properties: {
-          'args': ListSchema(items: StringSchema()),
-          'cwd': StringSchema(),
-        },
-        additionalProperties: false,
-      ),
-      run: (call) => _runner.run(
-        ['dart', ...listArg(call, 'args')],
-        cwd: stringArg(call, 'cwd'),
-        timeout: const Duration(minutes: 10),
-        progressLabel: 'dart',
-        meta: call.meta,
-      ),
-    );
-
-    _tool(
-      name: 'fvm.exec',
-      desc: 'Execute a command under the project SDK environment',
-      annotations: _proxyToolAnnotations,
-      schema: ObjectSchema(
-        required: ['command'],
-        properties: {
-          'command': StringSchema(minLength: 1),
-          'args': ListSchema(items: StringSchema()),
-          'cwd': StringSchema(),
-        },
-        additionalProperties: false,
-      ),
-      run: (call) {
-        final command = stringArg(call, 'command');
-        if (command == null) {
-          return _error('Missing args: set non-empty "command".');
-        }
-
-        return _runner.run(
-          ['exec', command, ...listArg(call, 'args')],
-          cwd: stringArg(call, 'cwd'),
-          timeout: const Duration(minutes: 10),
-          progressLabel: 'exec',
-          meta: call.meta,
-        );
-      },
-    );
-
-    _tool(
-      name: 'fvm.spawn',
-      desc: 'Run flutter <args> with a specific SDK version',
-      annotations: _proxyToolAnnotations,
-      schema: ObjectSchema(
-        required: ['version'],
-        properties: {
-          'version': StringSchema(minLength: 1),
-          'flutter_args': ListSchema(items: StringSchema()),
-          'cwd': StringSchema(),
-        },
-        additionalProperties: false,
-      ),
-      run: (call) {
-        final version = stringArg(call, 'version');
-        if (version == null) {
-          return _error('Missing args: set non-empty "version".');
-        }
-
-        return _runner.run(
-          ['spawn', version, ...listArg(call, 'flutter_args')],
-          cwd: stringArg(call, 'cwd'),
-          timeout: const Duration(minutes: 10),
-          progressLabel: 'spawn',
-          meta: call.meta,
-        );
-      },
-    );
-  }
-
-  // Tool registration helper.
-  void _tool({
-    required String name,
-    required String desc,
-    ToolAnnotations? annotations,
-    required ObjectSchema schema,
-    required Future<CallToolResult> Function(CallToolRequest call) run,
-  }) {
-    registerTool(
-      Tool(
+  Future<void> _dispatch(
+    Object id,
+    _Json params,
+    _Pending pending,
+    StreamSink<String> output,
+  ) async {
+    try {
+      final name = params['name'] as String;
+      final meta = params['_meta'] as _Json?;
+      final token = meta?['progressToken'];
+      final tools = await listTools();
+      if (pending.cancelled.isCompleted) return;
+      if (token != null && token is! String && token is! int) {
+        _error(output, id, -32602, 'Invalid progress token');
+        return;
+      }
+      if (!tools.tools.any((tool) => tool.name == name)) {
+        _error(output, id, -32602, 'Unknown tool');
+        return;
+      }
+      final request = CallToolRequest(
         name: name,
-        description: desc,
-        inputSchema: schema,
-        annotations: annotations,
-      ),
-      (call) async {
-        try {
-          return await run(call);
-        } on ArgumentError catch (e) {
-          return CallToolResult(
-            isError: true,
-            content: [TextContent(text: e.toString())],
-          );
-        } on TypeError catch (e) {
-          return CallToolResult(
-            isError: true,
-            content: [TextContent(text: 'Invalid arguments: $e')],
-          );
-        } catch (e, s) {
-          return CallToolResult(
-            isError: true,
-            content: [TextContent(text: 'Unhandled error: $e\n$s')],
-          );
-        }
-      },
+        arguments: params['arguments'] as _Json?,
+        meta: meta == null ? null : MetaWithProgressToken.fromMap(meta),
+      );
+      _cancellation[request] = pending.cancelled.future;
+      final result = await callTool(request).whenComplete(() {
+        _cancellation.remove(request);
+      });
+      if (!pending.cancelled.isCompleted) {
+        output.add(
+          jsonEncode(<String, Object?>{
+            'jsonrpc': '2.0',
+            'id': id,
+            'result': result,
+          }),
+        );
+      }
+    } catch (_) {
+      if (!pending.cancelled.isCompleted) {
+        _error(output, id, -32603, 'Tool dispatch failed');
+      }
+    } finally {
+      _pending.remove(id);
+    }
+  }
+
+  static void _error(
+    EventSink<String> output,
+    Object? id,
+    int code,
+    String message,
+  ) {
+    output.add(
+      jsonEncode({
+        'jsonrpc': '2.0',
+        'id': id is String || id is int ? id : null,
+        'error': {'code': code, 'message': message},
+      }),
     );
   }
 
-  CallToolResult _error(String message) =>
-      CallToolResult(isError: true, content: [TextContent(text: message)]);
+  @override
+  Future<void> shutdown() async {
+    for (final request in _pending.values) {
+      request.cancel();
+    }
+    await Future.wait(_pending.values.map((request) => request.done));
+    await super.shutdown();
+  }
 }

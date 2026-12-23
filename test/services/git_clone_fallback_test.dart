@@ -1,14 +1,10 @@
 @Tags(['git'])
 import 'dart:io';
 
-import 'package:fvm/src/models/cache_flutter_version_model.dart';
 import 'package:fvm/src/models/config_model.dart';
-import 'package:fvm/src/models/flutter_version_model.dart';
-import 'package:fvm/src/services/cache_service.dart';
 import 'package:fvm/src/services/git_service.dart';
 import 'package:fvm/src/utils/context.dart';
 import 'package:fvm/src/utils/exceptions.dart';
-import 'package:fvm/src/workflows/ensure_cache.workflow.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -34,8 +30,6 @@ void main() {
     late Directory remoteDir;
     late FvmContext context;
     late GitService gitService;
-    late List<CacheFlutterVersion> installedVersions;
-    late bool failSdkRemoval;
 
     setUp(() async {
       tempDir = createTempDir('fvm_git_cache_test');
@@ -45,9 +39,6 @@ void main() {
         name: 'flutter_remote',
       );
 
-      installedVersions = [];
-      failSdkRemoval = false;
-
       context = FvmContext.create(
         isTest: true,
         configOverrides: AppConfig(
@@ -56,13 +47,6 @@ void main() {
           flutterUrl: Uri.file(remoteDir.path).toString(),
           useGitCache: true,
         ),
-        generatorsOverride: {
-          CacheService: (ctx) => _StubCacheService(
-                ctx,
-                () => installedVersions,
-                shouldFailRemove: () => failSdkRemoval,
-              ),
-        },
       );
 
       gitService = GitService(context);
@@ -90,10 +74,7 @@ void main() {
         versionDir.path,
       ]);
 
-      final version = FlutterVersion.parse('master');
-      installedVersions.add(
-        CacheFlutterVersion.fromVersion(version, directory: versionDir.path),
-      );
+      File(p.join(versionDir.path, 'version')).writeAsStringSync('master');
 
       final alternatesFile = File(
         p.join(versionDir.path, '.git', 'objects', 'info', 'alternates'),
@@ -148,12 +129,7 @@ void main() {
         );
         alternatesFile.writeAsStringSync('$backupObjectsPath\n');
 
-        installedVersions.add(
-          CacheFlutterVersion.fromVersion(
-            FlutterVersion.parse('stable'),
-            directory: versionDir.path,
-          ),
-        );
+        File(p.join(versionDir.path, 'version')).writeAsStringSync('stable');
 
         await gitService.updateLocalMirror();
 
@@ -205,12 +181,7 @@ void main() {
           '$relativeFvmAlternateLine\n$externalObjectsPath\n',
         );
 
-        installedVersions.add(
-          CacheFlutterVersion.fromVersion(
-            FlutterVersion.parse('beta'),
-            directory: versionDir.path,
-          ),
-        );
+        File(p.join(versionDir.path, 'version')).writeAsStringSync('beta');
 
         await gitService.updateLocalMirror();
 
@@ -231,158 +202,154 @@ void main() {
       },
     );
 
-    test(
-      'removes affected SDK when FVM-owned alternates cannot be dissociated',
-      () async {
-        Directory(context.gitCachePath).parent.createSync(recursive: true);
+    group('dependent SDK preservation', () {
+      late Directory sdk;
+      late File alternates;
+      late String original;
+      late List<String> refs;
+
+      setUp(() async {
         await runGitCommand(['clone', remoteDir.path, context.gitCachePath]);
-
-        final brokenVersionDir = Directory(
-          p.join(context.versionsCachePath, 'broken'),
+        refs = await _gitRefs(context.gitCachePath);
+        sdk = Directory(p.join(context.versionsCachePath, 'beta'));
+        sdk.parent.createSync(recursive: true);
+        await runGitCommand([
+          'clone',
+          '--reference',
+          context.gitCachePath,
+          remoteDir.path,
+          sdk.path,
+        ]);
+        File(p.join(sdk.path, 'version')).writeAsStringSync('beta');
+        alternates = File(
+          p.join(sdk.path, '.git', 'objects', 'info', 'alternates'),
         );
-        final alternatesFile = File(
-          p.join(
-            brokenVersionDir.path,
-            '.git',
-            'objects',
-            'info',
-            'alternates',
-          ),
-        )..createSync(recursive: true);
+        // A failed operation should preserve the exact file contents.
+        original = alternates.readAsStringSync().trimRight();
+        alternates.writeAsStringSync(original);
+      });
 
-        final fvmObjectsPath = p.join(context.gitCachePath, '.git', 'objects');
-        alternatesFile.writeAsStringSync('$fvmObjectsPath\n');
-
-        installedVersions.add(
-          CacheFlutterVersion.fromVersion(
-            FlutterVersion.parse('broken'),
-            directory: brokenVersionDir.path,
-          ),
+      Future<void> expectPreserved() async {
+        expect(await isBareGitRepository(context.gitCachePath), isFalse);
+        expect(await _gitRefs(context.gitCachePath), refs);
+        expect(File(p.join(sdk.path, 'version')).readAsStringSync(), 'beta');
+        expect(
+          tempDir.listSync().whereType<Directory>().where(
+                (dir) => dir.path.startsWith('${context.gitCachePath}.'),
+              ),
+          isEmpty,
         );
+      }
 
-        await gitService.updateLocalMirror();
+      for (final slot in [
+        'broken',
+        '.fvm-recovery-old/beta',
+        'fork/.fvm-recovery-old/beta'
+      ]) {
+        test('protects an unlisted borrower in $slot', () async {
+          final target = p.join(context.versionsCachePath, slot);
+          Directory(target).parent.createSync(recursive: true);
+          final moved = sdk.renameSync(target);
+          if (slot == 'broken') {
+            File(p.join(moved.path, 'version')).deleteSync();
+          }
+          final alternate =
+              File(p.join(target, '.git', 'objects', 'info', 'alternates'));
+          await expectLater(
+            slot == 'broken'
+                ? gitService.removeLocalMirror()
+                : gitService.updateLocalMirror(),
+            throwsA(isA<GitCacheDependentSdkRemovalException>()),
+          );
+          expect(alternate.readAsStringSync(), original);
+          expect(await _gitRefs(context.gitCachePath), refs);
+          await runGitCommand(['cat-file', '-e', 'HEAD'],
+              workingDirectory: target);
+        });
+      }
 
-        expect(await isBareGitRepository(context.gitCachePath), isTrue);
-        expect(brokenVersionDir.existsSync(), isFalse);
-      },
-    );
-
-    test(
-      'aborts cache replacement when affected SDK cannot be removed',
-      () async {
-        Directory(context.gitCachePath).parent.createSync(recursive: true);
-        await runGitCommand(['clone', remoteDir.path, context.gitCachePath]);
-
-        final brokenVersionDir = Directory(
-          p.join(context.versionsCachePath, 'blocked'),
-        );
-        final alternatesFile = File(
-          p.join(
-            brokenVersionDir.path,
-            '.git',
-            'objects',
-            'info',
-            'alternates',
-          ),
-        )..createSync(recursive: true);
-
-        final fvmObjectsPath = p.join(context.gitCachePath, '.git', 'objects');
-        alternatesFile.writeAsStringSync('$fvmObjectsPath\n');
-
-        installedVersions.add(
-          CacheFlutterVersion.fromVersion(
-            FlutterVersion.parse('blocked'),
-            directory: brokenVersionDir.path,
-          ),
-        );
-        failSdkRemoval = true;
-
+      test('does not mistake a parent repository for the SDK', () async {
+        await runGitCommand(['init', sdk.parent.path]);
+        File(p.join(sdk.path, '.git', 'HEAD')).deleteSync();
         await expectLater(
-          EnsureCacheWorkflow(context).call(
-            FlutterVersion.parse('master'),
-            shouldInstall: true,
-          ),
+          gitService.removeLocalMirror(),
           throwsA(isA<GitCacheDependentSdkRemovalException>()),
         );
+        await expectPreserved();
+        expect(alternates.readAsStringSync(), original);
+      });
 
-        expect(await isBareGitRepository(context.gitCachePath), isFalse);
-        expect(brokenVersionDir.existsSync(), isTrue);
-        final tempCacheDirs = Directory(context.gitCachePath)
-            .parent
-            .listSync()
-            .whereType<Directory>()
-            .where(
-              (dir) => p
-                  .basename(dir.path)
-                  .startsWith('${p.basename(context.gitCachePath)}.'),
-            )
-            .toList();
-        expect(tempCacheDirs, isEmpty);
-      },
-    );
-
-    test(
-      'removes affected SDK when alternates file cannot be read',
-      () async {
-        Directory(context.gitCachePath).parent.createSync(recursive: true);
-        await runGitCommand(['clone', remoteDir.path, context.gitCachePath]);
-
-        final brokenVersionDir = Directory(
-          p.join(context.versionsCachePath, 'unreadable'),
+      test('blocks explicit mirror removal on failed repack', () async {
+        File(p.join(sdk.path, '.git', 'refs', 'heads', 'broken'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('1111111111111111111111111111111111111111\n');
+        await expectLater(
+          gitService.removeLocalMirror(),
+          throwsA(isA<GitCacheDependentSdkRemovalException>()
+              .having((error) => error.message, 'command', contains('repack'))),
         );
-        final alternatesFile = File(
-          p.join(
-            brokenVersionDir.path,
-            '.git',
-            'objects',
-            'info',
-            'alternates',
-          ),
-        )..createSync(recursive: true);
+        await expectPreserved();
+        expect(alternates.readAsStringSync(), original);
+      });
 
-        final fvmObjectsPath = p.join(context.gitCachePath, '.git', 'objects');
-        alternatesFile.writeAsStringSync('$fvmObjectsPath\n');
-        await Process.run('chmod', ['000', alternatesFile.path]);
-
-        installedVersions.add(
-          CacheFlutterVersion.fromVersion(
-            FlutterVersion.parse('unreadable'),
-            directory: brokenVersionDir.path,
-          ),
+      test('restores alternates when connectivity validation fails', () async {
+        await runGitCommand(
+          ['config', 'fsck.skipList', 'missing-skip-list'],
+          workingDirectory: sdk.path,
         );
+        await expectLater(
+          gitService.updateLocalMirror(),
+          throwsA(isA<GitCacheDependentSdkRemovalException>()
+              .having((error) => error.message, 'command', contains('fsck'))),
+        );
+        await expectPreserved();
+        expect(alternates.readAsStringSync(), original);
+      });
 
-        await gitService.updateLocalMirror();
+      test('blocks migration on undecodable alternates', () async {
+        const bytes = [0xff, 0xfe];
+        alternates.writeAsBytesSync(bytes);
+        await expectLater(
+          gitService.updateLocalMirror(),
+          throwsA(isA<GitCacheDependentSdkRemovalException>()),
+        );
+        await expectPreserved();
+        expect(alternates.readAsBytesSync(), bytes);
+      });
 
-        await Process.run('chmod', ['600', alternatesFile.path]);
-        expect(await isBareGitRepository(context.gitCachePath), isTrue);
-        expect(brokenVersionDir.existsSync(), isFalse);
-      },
-      skip: Platform.isWindows ? 'POSIX file permissions required' : false,
-    );
+      test(
+        'cannot assume inaccessible alternates are absent',
+        () async {
+          final infoDir = alternates.parent.path;
+          await Process.run('chmod', ['000', infoDir]);
+          try {
+            if (alternates.existsSync()) {
+              markTestSkipped('Current user can bypass directory permissions');
+              return;
+            }
+            await expectLater(
+              gitService.updateLocalMirror(),
+              throwsA(isA<GitCacheDependentSdkRemovalException>()),
+            );
+          } finally {
+            await Process.run('chmod', ['700', infoDir]);
+          }
+          await expectPreserved();
+          expect(alternates.readAsStringSync(), original);
+        },
+        skip: Platform.isWindows ? 'POSIX file permissions required' : false,
+      );
+
+      test('blocks migration on an unexpected alternates directory', () async {
+        alternates.deleteSync();
+        final directory = Directory(alternates.path)..createSync();
+        await expectLater(
+          gitService.updateLocalMirror(),
+          throwsA(isA<GitCacheDependentSdkRemovalException>()),
+        );
+        await expectPreserved();
+        expect(directory.existsSync(), isTrue);
+      });
+    });
   });
-}
-
-class _StubCacheService extends CacheService {
-  _StubCacheService(
-    super.context,
-    this._versionsProvider, {
-    required bool Function() shouldFailRemove,
-  }) : _shouldFailRemove = shouldFailRemove;
-
-  final List<CacheFlutterVersion> Function() _versionsProvider;
-  final bool Function() _shouldFailRemove;
-
-  @override
-  Future<List<CacheFlutterVersion>> getAllVersions() async {
-    return _versionsProvider();
-  }
-
-  @override
-  Future<void> remove(FlutterVersion version) async {
-    if (_shouldFailRemove()) {
-      throw const FileSystemException('blocked by test');
-    }
-
-    return super.remove(version);
-  }
 }

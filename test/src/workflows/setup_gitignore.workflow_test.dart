@@ -23,6 +23,28 @@ void main() {
       tempDirs.cleanUp();
     });
 
+    for (final dangling in [false, true]) {
+      test('leaves linked .gitignore alone (dangling: $dangling)', () {
+        final directory = tempDirs.create();
+        createProjectConfig(ProjectConfig(), directory);
+        final target = File(p.join(tempDirs.create().path, 'shared'));
+        if (!dangling) target.writeAsStringSync('shared rules');
+        final link = Link(p.join(directory.path, '.gitignore'));
+        try {
+          link.createSync(target.path);
+        } on FileSystemException catch (error) {
+          if (!Platform.isWindows || error.osError?.errorCode != 1314) rethrow;
+          markTestSkipped('Windows symlink privilege required');
+          return;
+        }
+        final project = Project.loadFromDirectory(directory);
+        expect(SetupGitIgnoreWorkflow(runner.context)(project), isFalse);
+        expect(link.targetSync(), target.path);
+        expect(target.existsSync(), !dangling);
+        if (!dangling) expect(target.readAsStringSync(), 'shared rules');
+      });
+    }
+
     test('should create and update .gitignore when force is true', () async {
       final testDir = tempDirs.create();
       // Create test project

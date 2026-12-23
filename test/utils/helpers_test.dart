@@ -46,6 +46,26 @@ void main() {
     expect('100.0.0', assignVersionWeight('dev'));
   });
 
+  test('Strips only a leading "v" and preserves inner version characters', () {
+    // A leading "v" prefix is still removed for validation.
+    expect(assignVersionWeight('v2.10.0'), '2.10.0');
+    expect(assignVersionWeight('v1.22.6'), '1.22.6');
+
+    // A "v" elsewhere in the version (e.g. inside a pre-release identifier)
+    // must not be stripped. These are real Flutter dev-channel releases.
+    expect(assignVersionWeight('1.18.0-dev.5.0'), '1.18.0-dev.5.0');
+    expect(assignVersionWeight('1.17.0-dev.3.1'), '1.17.0-dev.3.1');
+    expect(assignVersionWeight('1.0.0-preview.1'), '1.0.0-preview.1');
+    expect(assignVersionWeight('1.0.0+rev.1'), '1.0.0+rev.1');
+  });
+
+  test('strips an optional leading v after the custom SDK prefix', () {
+    expect(assignVersionWeight('custom_v1.17.5'), '1.17.5');
+    expect(assignVersionWeight('custom_1.17.5'), '1.17.5');
+    expect(assignVersionWeight('custom_1.2.3-dev.4'), '1.2.3-dev.4');
+    expect(assignVersionWeight('custom_local'), '400.0.0');
+  });
+
   group('isValidGitUrl', () {
     test('accepts common git transports with .git suffix', () {
       expect(isValidGitUrl('https://github.com/flutter/flutter.git'), isTrue);

@@ -34,6 +34,20 @@ alias d="fvm dart"
 
 </Callout>
 
+## Private Git dependencies in CI
+
+If Pub reads a private Git dependency, supply the credentials through your CI
+secret store. FVM passes inline Git settings to delegated Dart commands and
+recognized Flutter project commands such as `fvm flutter pub get`. This includes
+`GIT_CONFIG_PARAMETERS` and the numbered key and value pairs specified by
+`GIT_CONFIG_COUNT`. The same settings apply when FVM runs Pub for the project.
+
+FVM filters those settings for its own Git operations, SDK setup and
+`fvm flutter upgrade`. It also filters them when it cannot identify the Flutter
+command after an unfamiliar option. The `GIT_CONFIG` file selector and repository
+bindings such as `GIT_DIR` stay out of delegated SDK processes. Keep credentials
+out of the project configuration and command output.
+
 ## SDK Resolution Order
 
 When you run `fvm flutter` or `fvm dart`, FVM looks for the SDK in this order:

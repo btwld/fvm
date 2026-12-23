@@ -6,6 +6,7 @@ import '../services/cleanup_service.dart';
 import '../services/project_registry_service.dart';
 import '../services/project_service.dart';
 import '../services/releases_service/releases_client.dart';
+import '../utils/constants.dart';
 import '../utils/helpers.dart';
 import 'models/json_response.dart';
 
@@ -13,8 +14,41 @@ import 'models/json_response.dart';
 class ApiService extends ContextualService {
   const ApiService(super.context);
 
-  /// Returns the current FVM context and configuration.
-  GetContextResponse getContext() => GetContextResponse(context: context);
+  /// Select public fields explicitly. The full context includes the process
+  /// environment and potentially authenticated Git remotes.
+  GetContextResponse getContext() {
+    final paths = {
+      'workingDirectory': context.workingDirectory,
+      'fvmDir': context.fvmDir,
+      'gitCachePath': context.gitCachePath,
+      'globalCacheLink': context.globalCacheLink,
+      'globalCacheBinPath': context.globalCacheBinPath,
+      'versionsCachePath': context.versionsCachePath,
+      'projectsRegistryPath': context.projectsRegistryPath,
+      'appConfigPath': context.appConfigPath,
+    };
+
+    return GetContextResponse(
+      context: {
+        'fvmVersion': context.fvmVersion,
+        for (final path in paths.entries)
+          if (!path.value.contains('://')) path.key: path.value,
+        if (context.flutterUrl == kDefaultFlutterUrl)
+          'flutterUrl': kDefaultFlutterUrl,
+        'isTest': context.isTest,
+        'gitCache': context.gitCache,
+        'runPubGetOnSdkChanges': context.runPubGetOnSdkChanges,
+        'lastUpdateCheck': context.lastUpdateCheck?.toIso8601String(),
+        'updateCheckDisabled': context.updateCheckDisabled,
+        'privilegedAccess': context.privilegedAccess,
+        'isCI': context.isCI,
+        'skipInputRequested': context.skipInputRequested,
+        'skipInput': context.skipInput,
+        'stdinHasTerminal': context.stdinHasTerminal,
+        'logLevel': context.logLevel.name,
+      },
+    );
+  }
 
   /// Returns project information for the specified directory.
   /// If [projectDir] is null, searches from current directory upward.
@@ -24,6 +58,11 @@ class ApiService extends ContextualService {
     return GetProjectResponse(project: project);
   }
 
+  // The CLI warning includes the paths of unreadable projects. Keep those
+  // paths and parser details out of machine-readable previews.
+  static const _incompleteUsage =
+      'Could not read all SDK pins. Run fvm list to check project settings.';
+
   /// Returns all cached Flutter SDK versions with optional size calculation.
   /// Set [skipCacheSizeCalculation] to true for faster response on large caches.
   Future<GetCacheVersionsResponse> getCachedVersions({
@@ -31,6 +70,7 @@ class ApiService extends ContextualService {
   }) async {
     final versions = await get<CacheService>().getAllVersions();
     final usage = get<ProjectRegistryService>().calculateUsage(
+      installed: versions,
       includeCurrent: get<ProjectService>().tryFindAncestor(),
     );
 
@@ -48,6 +88,7 @@ class ApiService extends ContextualService {
       size: formatFriendlyBytes(size),
       versions: versions,
       projects: usage.projectPaths,
+      usageWarning: usage.unreadableProjects.isEmpty ? null : _incompleteUsage,
       unreferencedVersions: usage.unusedNames([
         for (final version in versions) version.nameWithAlias,
       ]),
@@ -62,6 +103,7 @@ class ApiService extends ContextualService {
       upgrades: plan.upgrades,
       unused: plan.unused,
       removable: plan.removable,
+      usageWarning: plan.usageWarning == null ? null : _incompleteUsage,
     );
   }
 

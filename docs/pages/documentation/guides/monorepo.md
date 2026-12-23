@@ -15,13 +15,36 @@ Melos requires a `pubspec.yaml` at the root of the monorepo. Running `fvm use` a
 
 ### Automatic Melos Configuration
 
-**New in FVM 3.3.0**: FVM now automatically manages the `sdkPath` configuration in `melos.yaml` when you run `fvm use`. This ensures that all scripts and Melos commands utilize the FVM-managed Flutter SDK version, maintaining consistency across the monorepo.
+When you run `fvm use` in a Dart workspace member, FVM looks for the owning
+workspace root. Melos 7 and 8 read `melos.sdkPath` from the root `pubspec.yaml`.
+Melos 6 uses `sdkPath` in `melos.yaml`. FVM checks local dependency and lockfile
+information without installing Melos. It stops at independent workspaces and
+Git boundaries. To update an ancestor with a `workspace` list, FVM checks
+`resolution: workspace` and the matching entry at each level. It recognizes
+literal paths and whole-segment wildcards such as `apps/*`. For more complex
+patterns, run `fvm use` at the workspace root.
 
-When you run `fvm use`, FVM will:
-- Detect `melos.yaml` in the current directory or parent directories (up to the git root)
-- Add or update the `sdkPath` field to point to `.fvm/flutter_sdk`
-- Calculate the correct relative path for nested project structures
-- Preserve existing non-FVM paths with a warning
+If a local `pubspec_overrides.yaml` sets or clears `workspace` or `resolution`
+at any level, FVM warns and skips the edit. FVM also skips the edit when
+conflicting files leave the Melos version unclear or the selected SDK link
+is unavailable.
+
+Changing the workspace SDK affects all members. For example, pinning an SDK
+inside `apps/client` can set the root path to `apps/client/.fvm/flutter_sdk`.
+Prefer pinning at the root when all members share one SDK. Melos gives
+`--sdk-path` priority over `MELOS_SDK_PATH`, then uses the configured path.
+
+FVM asks before adding `sdkPath` or changing an existing FVM path. The path is
+relative to the file that contains the Melos configuration. Declining the
+prompt or skipping input leaves the file unchanged. FVM preserves custom SDK
+paths and leaves workspace members and SDK constraints alone.
+
+For a root project with Melos in `pubspec.yaml`, the setting appears under `melos`.
+
+```yaml
+melos:
+  sdkPath: .fvm/flutter_sdk
+```
 
 ### Manual Configuration
 
@@ -36,7 +59,7 @@ If you prefer to manage the configuration manually or want to disable automatic 
    }
    ```
 
-2. To manually set the SDK path in `melos.yaml`:
+2. For Melos 6, set the SDK path in `melos.yaml` manually.
    ```yaml
    name: my_workspace
    packages:

@@ -27,6 +27,7 @@ class _FakeProcessService extends ProcessService {
     bool throwOnError = true,
     bool echoOutput = false,
     bool runInShell = true,
+    bool isProjectCommand = false,
   }) async {
     lastCommand = command;
     lastArgs = args;
@@ -58,6 +59,7 @@ class _CountingProcessService extends ProcessService {
     bool throwOnError = true,
     bool echoOutput = false,
     bool runInShell = true,
+    bool isProjectCommand = false,
   }) {
     if (command == 'git' &&
         args.length == 2 &&
@@ -74,6 +76,7 @@ class _CountingProcessService extends ProcessService {
       throwOnError: throwOnError,
       echoOutput: echoOutput,
       runInShell: runInShell,
+      isProjectCommand: isProjectCommand,
     );
   }
 }

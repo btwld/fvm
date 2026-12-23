@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:git/git.dart';
 import 'package:io/ansi.dart';
 import 'package:io/io.dart';
 import 'package:path/path.dart' as path;
@@ -509,6 +508,7 @@ class FlutterService extends ContextualService {
     CacheFlutterVersion version, {
     bool throwOnError = false,
     bool? echoOutput,
+    bool isProjectCommand = false,
   }) {
     final versionRunner = VersionRunner(context: context, version: version);
 
@@ -517,6 +517,7 @@ class FlutterService extends ContextualService {
       args,
       throwOnError: throwOnError,
       echoOutput: echoOutput,
+      isProjectCommand: isProjectCommand,
     );
   }
 
@@ -534,6 +535,7 @@ class FlutterService extends ContextualService {
       version,
       throwOnError: throwOnError,
       echoOutput: !offline,
+      isProjectCommand: true,
     );
   }
 
@@ -545,7 +547,7 @@ class FlutterService extends ContextualService {
     List<String> args,
     CacheFlutterVersion version,
   ) {
-    return run('flutter', args, version);
+    return run('flutter', args, version, isProjectCommand: true);
   }
 
   Future<void> install(
@@ -567,12 +569,7 @@ class FlutterService extends ContextualService {
         useGitCache: useGitCache,
       );
 
-      final isGit = await GitDir.isGitDir(versionDir.path);
-      if (!isGit) {
-        throw AppException(
-          'Flutter SDK is not a valid git repository after clone. Please try again.',
-        );
-      }
+      await get<GitService>().verifyWorkingTreeRoot(versionDir.path);
 
       await _validateReference(
         version: version,
@@ -620,6 +617,7 @@ class VersionRunner {
     List<String> args, {
     bool? echoOutput,
     bool? throwOnError,
+    bool isProjectCommand = false,
   }) {
     final environment = _updateEnvironmentVariables([
       _version.binPath,
@@ -632,6 +630,7 @@ class VersionRunner {
           environment: environment,
           throwOnError: throwOnError ?? false,
           echoOutput: echoOutput ?? true,
+          isProjectCommand: isProjectCommand,
         );
   }
 }

@@ -86,6 +86,17 @@ Set environment variables at the system level to apply configurations globally. 
 -  `FVM_GIT_CACHE_PATH`: Sets the path for the local git reference cache.
 -  `FVM_FLUTTER_URL`: Defines the Flutter repository git URL.
 
+### Cancelling a command from a runner
+
+On macOS and Linux, set `FVM_SIGNAL_TARGET` for an individual invocation when a test runner or IDE cancels a command that streams output through FVM. Leave it unset to keep the default behavior.
+
+- Use `FVM_SIGNAL_TARGET=pid fvm flutter run` when the runner signals only the FVM process. FVM forwards the first SIGTERM, SIGHUP or non-terminal SIGINT to the child.
+- Use `FVM_SIGNAL_TARGET=group fvm flutter run` when the runner signals the whole process group. The child already receives the signal, so FVM waits without forwarding it.
+
+Once the child starts, both modes wait for it to exit and report 143 for SIGTERM, 129 for SIGHUP or 130 for SIGINT. Terminal Ctrl+C already reaches the foreground group. Windows and commands that capture output are unaffected.
+
+Choose the mode that matches the runner. Using `pid` with a group signal can interrupt cleanup twice. Using `group` with a signal sent only to FVM can leave it waiting indefinitely.
+
 ### Legacy and Deprecated Variables:
 
 -  `FVM_HOME`: ⚠️ **Legacy** - Use `FVM_CACHE_PATH` instead. Still supported as fallback for backward compatibility.

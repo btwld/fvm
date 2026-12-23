@@ -10,6 +10,7 @@ CLI tool for managing Flutter SDK versions per project.
 - `lib/src/workflows/`: Multi-step orchestration
 - `lib/src/models/`: Data models (dart_mappable)
 - `test/`: Unit + integration tests
+- `fvm_mcp/`: Separate Dart package for the stdio server and in-process agent tools
 
 ## Commands
 
@@ -26,6 +27,18 @@ dart run build_runner build --delete-conflicting-outputs  # Regenerate mappers
 Pre-commit hooks run automatically. Before pushing:
 1. `dart analyze --fatal-infos` passes
 2. `dart test` passes
+
+For `fvm_mcp/` edits, run these checks inside that directory. The root analyzer
+excludes the nested package.
+
+```bash
+dart pub get --enforce-lockfile
+dart format --output=none --set-exit-if-changed .
+dart analyze --fatal-infos
+dart test
+mkdir -p build
+dart compile exe bin/fvm_mcp.dart -o build/fvm_mcp
+```
 
 For final review on changes that affect `GitService`, `FlutterService`,
 `EnsureCacheWorkflow`, install/use/global command behavior, prompt handling, or

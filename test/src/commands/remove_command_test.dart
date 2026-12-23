@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:fvm/src/models/flutter_version_model.dart';
 import 'package:fvm/src/services/logger_service.dart';
+import 'package:io/io.dart';
 import 'package:test/test.dart';
 
 import '../../testing_utils.dart';
@@ -98,6 +100,78 @@ void main() {
         );
       },
     );
+
+    for (final target in [
+      '.',
+      'team',
+      'team/..',
+      'team/../stable',
+      'partial',
+    ]) {
+      test('refuses to remove $target as an installed SDK', () async {
+        final runner = TestFactory.fastCommandRunner();
+        final cache = runner.context.versionsCachePath;
+        final files = [
+          for (final name in ['stable', 'team/stable', 'team/beta'])
+            File('$cache/$name/version')..createSync(recursive: true),
+          File('$cache/partial/keep')..createSync(recursive: true),
+        ];
+
+        final result = await runner.run(['fvm', 'remove', target]);
+
+        expect(files.every((file) => file.existsSync()), isTrue);
+        expect(result, ExitCode.data.code);
+      });
+    }
+
+    for (final linked in ['team', 'team/stable']) {
+      test('preserves the linked path $linked and its target', () async {
+        final runner = TestFactory.fastCommandRunner();
+        final outside = createTempDir();
+        final marker = File(linked == 'team'
+            ? '${outside.path}/stable/version'
+            : '${outside.path}/version')
+          ..createSync(recursive: true);
+        final link = Link('${runner.context.versionsCachePath}/$linked')
+          ..createSync(outside.path, recursive: true);
+
+        final result = await runner.run(['fvm', 'remove', 'team/stable']);
+
+        expect(marker.existsSync(), isTrue);
+        expect(link.existsSync(), isTrue);
+        expect(result, ExitCode.data.code);
+      });
+    }
+
+    test('removes only the selected SDK before setup', () async {
+      final runner = TestFactory.fastCommandRunner();
+      Directory install(String name) => Directory(FakeFlutterSdkFixture.install(
+            runner.context,
+            FlutterVersion.parse(name),
+          ).directory);
+      final stable = install('stable');
+      final first = install('team/stable');
+      final second = install('team/beta');
+
+      expect(await runner.run(['fvm', 'remove', 'team/stable']),
+          ExitCode.success.code);
+
+      expect(first.existsSync(), isFalse);
+      expect(second.existsSync(), isTrue);
+      expect(stable.existsSync(), isTrue);
+    });
+
+    test('removes a forked release pinned to a channel by its cache name',
+        () async {
+      final runner = TestFactory.fastCommandRunner();
+      final sdk =
+          File('${runner.context.versionsCachePath}/team/3.10.0/version')
+            ..createSync(recursive: true);
+      final result = await runner.run(['fvm', 'remove', 'team/3.10.0@beta']);
+
+      expect(result, ExitCode.success.code);
+      expect(sdk.existsSync(), isFalse);
+    });
 
     test('should handle non-existent version gracefully', () async {
       final context = TestFactory.context();

@@ -24,6 +24,7 @@ class _RecordingProcessService extends ProcessService {
     bool throwOnError = true,
     bool echoOutput = false,
     bool runInShell = true,
+    bool isProjectCommand = false,
   }) async {
     lastCmd = cmd;
     lastArgs = List<String>.from(args);

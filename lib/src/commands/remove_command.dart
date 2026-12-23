@@ -5,6 +5,7 @@ import 'package:io/io.dart';
 import '../models/flutter_version_model.dart';
 import '../services/cache_service.dart';
 import '../utils/constants.dart';
+import '../utils/exceptions.dart';
 import '../utils/file_utils.dart';
 import 'base_command.dart';
 
@@ -24,8 +25,6 @@ class RemoveCommand extends BaseFvmCommand {
       negatable: false,
     );
   }
-
-  /// Constructor
 
   @override
   Future<int> run() async {
@@ -50,33 +49,38 @@ class RemoveCommand extends BaseFvmCommand {
       return ExitCode.success.code;
     }
 
-    String? version;
-
-    if (argResults!.rest.isEmpty) {
-      final versions = await get<CacheService>().getAllVersions();
-      version = logger.cacheVersionSelector(versions);
-    } else {
-      version = argResults!.rest[0];
-    }
-    final validVersion = FlutterVersion.parse(version);
-    final cacheVersion = get<CacheService>().getVersion(validVersion);
-
-    // Check if version is installed
-    if (cacheVersion == null) {
-      logger.info('Flutter SDK: ${validVersion.name} is not installed');
+    final cache = get<CacheService>();
+    final name = firstRestArg ??
+        logger.cacheVersionSelector(await cache.getAllVersions());
+    final version = FlutterVersion.parse(name);
+    final directory = cache.getVersionCacheDir(version);
+    if (!directory.existsSync()) {
+      logger.info('Flutter SDK: ${version.name} is not installed');
 
       return ExitCode.success.code;
     }
 
-    final progress = logger.progress('Removing ${validVersion.name}...');
+    // A directory can be the cache root or a fork containing several SDKs.
+    // Forked releases share their cache slot across channel suffixes.
+    final slot =
+        version.fromFork && version.isRelease && version.releaseChannel != null
+            ? name.substring(0, name.lastIndexOf('@'))
+            : name;
+    if (Link(directory.path).existsSync() ||
+        (version.fromFork && Link(directory.parent.path).existsSync()) ||
+        cache.installedVersionAt(directory)?.nameWithAlias != slot) {
+      throw AppException(
+        'Cannot verify a single installed Flutter SDK for "$name". '
+        'Run "fvm list" to check the installed versions.',
+      );
+    }
+
+    final progress = logger.progress('Removing $name...');
     try {
-      /// Remove if version is cached
-
-      await get<CacheService>().remove(cacheVersion);
-
-      progress.complete('${validVersion.name} removed.');
+      await cache.remove(version);
+      progress.complete('$name removed.');
     } on Exception {
-      progress.fail('Could not remove $validVersion');
+      progress.fail('Could not remove $name');
       rethrow;
     }
 

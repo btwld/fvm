@@ -50,7 +50,12 @@ class RunConfiguredFlutterWorkflow extends Workflow {
 
     // Execute using the selected version if available.
     if (selectedVersion != null) {
-      return get<FlutterService>().run(cmd, args, selectedVersion);
+      return get<FlutterService>().run(
+        cmd,
+        args,
+        selectedVersion,
+        isProjectCommand: true,
+      );
     }
 
     // Fallback: run using the system's PATH.
@@ -62,6 +67,7 @@ class RunConfiguredFlutterWorkflow extends Workflow {
       args: args,
       echoOutput: true,
       throwOnError: false,
+      isProjectCommand: true,
     );
   }
 }

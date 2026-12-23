@@ -1,9 +1,7 @@
 import 'package:io/io.dart';
 
-import '../models/cleanup_model.dart';
-import '../models/flutter_version_model.dart';
-import '../services/cache_service.dart';
 import '../services/cleanup_service.dart';
+import '../utils/exceptions.dart';
 import 'base_command.dart';
 
 /// Shows and optionally applies safe cache cleanup recommendations.
@@ -19,7 +17,7 @@ class CleanupCommand extends BaseFvmCommand {
     argParser
       ..addFlag(
         'remove-unused',
-        help: 'Removes unused SDKs, except cached patches recommended as '
+        help: 'Removes unused FVM-managed SDKs, except patches recommended as '
             'upgrade targets',
         negatable: false,
       )
@@ -31,11 +29,12 @@ class CleanupCommand extends BaseFvmCommand {
       );
   }
 
-  void _printPlan({
-    required List<PatchUpgrade> upgrades,
-    required List<String> unused,
-    required List<String> removable,
-  }) {
+  void _printPlan(CleanupPlan plan) {
+    final CleanupPlan(:upgrades, :unused, :removable, :usageWarning) = plan;
+    if (usageWarning != null) {
+      logger.warn(usageWarning);
+      if (upgrades.isEmpty) return;
+    }
     if (upgrades.isEmpty && unused.isEmpty) {
       logger.info('No patch upgrades or unused SDKs.');
 
@@ -63,14 +62,15 @@ class CleanupCommand extends BaseFvmCommand {
       if (upgrades.isNotEmpty) logger.info();
       logger.info('Unused SDKs:');
       for (final version in unused) {
-        logger.info('  $version');
+        logger.info(
+            removable.contains(version) ? '  $version' : '  $version (kept)');
       }
       logger.info(
         'No known project pins these SDKs and they are not selected globally.',
       );
       if (removable.isNotEmpty && !boolArg('remove-unused')) {
         logger.info(
-          'Run "fvm cleanup --remove-unused" to review and remove them.',
+          'Run "fvm cleanup --remove-unused" to review and remove eligible SDKs.',
         );
       }
     }
@@ -78,7 +78,7 @@ class CleanupCommand extends BaseFvmCommand {
 
   Future<void> _removeUnusedSdks(List<String> versions) async {
     if (versions.isEmpty) {
-      logger.info('No unused SDKs to remove.');
+      logger.info('No SDKs are eligible for removal.');
 
       return;
     }
@@ -95,8 +95,12 @@ class CleanupCommand extends BaseFvmCommand {
     }
 
     for (final version in versions) {
-      await get<CacheService>().remove(FlutterVersion.parse(version));
-      logger.success('$version removed.');
+      if (await get<CleanupService>().removeIfUnused(version)) {
+        logger.success('$version removed.');
+      } else {
+        logger.warn(
+            'Skipping $version because it is no longer eligible for removal.');
+      }
     }
   }
 
@@ -104,13 +108,12 @@ class CleanupCommand extends BaseFvmCommand {
   Future<int> run() async {
     final plan = await get<CleanupService>().plan();
 
-    _printPlan(
-      upgrades: plan.upgrades,
-      unused: plan.unused,
-      removable: plan.removable,
-    );
-
-    if (boolArg('remove-unused')) {
+    final remove = boolArg('remove-unused');
+    if (remove && plan.usageWarning != null) {
+      throw ProjectRegistryException(plan.usageWarning!);
+    }
+    _printPlan(plan);
+    if (remove) {
       await _removeUnusedSdks(plan.removable);
     }
 

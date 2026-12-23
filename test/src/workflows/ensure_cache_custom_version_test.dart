@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:fvm/fvm.dart';
 import 'package:fvm/src/services/flutter_service.dart';
 import 'package:fvm/src/services/logger_service.dart';
@@ -7,6 +9,108 @@ import 'package:test/test.dart';
 import '../../testing_utils.dart';
 
 void main() {
+  for (final name in ['custom_handmade', '3.10.0']) {
+    for (final force in [false, true]) {
+      test('preserves an unverified SDK $name (force: $force)', () async {
+        final context = TestFactory.fastContext(
+          environmentOverrides: {'CI': 'true'},
+        );
+        final sdk = FakeFlutterSdkFixture.install(
+          context,
+          FlutterVersion.parse(name),
+          state: FakeFlutterSdkState.invalidExecutable,
+        );
+        final marker = File('${sdk.directory}/my-work')
+          ..writeAsStringSync('original');
+        if (!force && !Platform.isWindows) {
+          File(sdk.flutterExec)
+            ..createSync(recursive: true)
+            ..writeAsStringSync('not executable');
+        }
+
+        final workflow = EnsureCacheWorkflow(context);
+        for (final retry in [0, 1]) {
+          await expectLater(
+            workflow(sdk, force: force, retryCount: retry),
+            throwsA(isA<AppException>()
+                .having((e) => e.toString(), 'path', contains(sdk.directory))),
+          );
+          expect(marker.readAsStringSync(), 'original');
+        }
+        final flutter = context.get<FlutterService>() as FakeFlutterService;
+        expect(flutter.installedVersions, isEmpty);
+      });
+    }
+  }
+
+  for (final alternate in [
+    '../../../../../mirror.git/objects',
+    Directory.systemTemp.absolute.path
+  ]) {
+    test('keeps a broken checkout with alternate $alternate in place',
+        () async {
+      final context = TestFactory.fastContext(skipInput: true);
+      final sdk = FakeFlutterSdkFixture.install(
+          context, FlutterVersion.parse('stable'),
+          state: FakeFlutterSdkState.invalidExecutable);
+      await runGitCommand(['init'], workingDirectory: sdk.directory);
+      await runGitCommand(['remote', 'add', 'origin', context.flutterUrl],
+          workingDirectory: sdk.directory);
+      final file = File('${sdk.directory}/.git/objects/info/alternates')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(alternate);
+
+      await expectLater(
+          EnsureCacheWorkflow(context).call(sdk), throwsA(isA<AppException>()));
+      expect(file.readAsStringSync(), alternate);
+      expect(
+          (context.get<FlutterService>() as FakeFlutterService)
+              .installedVersions,
+          isEmpty);
+    });
+  }
+
+  for (final managed in [false, true]) {
+    test('checks local Git origin before SDK repair (managed: $managed)',
+        () async {
+      final context = TestFactory.fastContext(skipInput: true);
+      final sdk = FakeFlutterSdkFixture.install(
+        context,
+        FlutterVersion.parse('3.10.0'),
+        state: FakeFlutterSdkState.invalidExecutable,
+      );
+      final directory = Directory(sdk.directory);
+      for (final args in [
+        ['init', '--quiet'],
+        [
+          'remote',
+          'add',
+          'origin',
+          managed ? context.flutterUrl : 'https://example.invalid/other.git'
+        ],
+      ]) {
+        final result =
+            Process.runSync('git', args, workingDirectory: sdk.directory);
+        expect(result.exitCode, 0, reason: result.stderr.toString());
+      }
+      final marker = File('${sdk.directory}/my-work')
+        ..writeAsStringSync('original');
+      final repair = EnsureCacheWorkflow(context).call(sdk);
+      if (!managed) {
+        await expectLater(repair, throwsA(isA<AppException>()));
+        expect(marker.readAsStringSync(), 'original');
+        return;
+      }
+      expect((await repair).name, sdk.name);
+      expect(File(sdk.flutterExec).existsSync(), isTrue);
+      final backup = directory.parent
+          .listSync(recursive: true)
+          .whereType<File>()
+          .singleWhere((entry) => entry.path.endsWith('my-work'));
+      expect(backup.readAsStringSync(), 'original');
+    });
+  }
+
   test(
     'custom local SDK does not warn when metadata differs from the label',
     () async {

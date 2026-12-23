@@ -159,6 +159,10 @@ void main() {
         ['--verbose', 'pub', 'get'],
         ['--no-color', '--no-wrap', 'pub', 'get'],
         ['--quiet', 'pub', 'get'],
+        ['--ci', 'pub', 'get'],
+        ['--device-id', 'linux', '--ci', 'test'],
+        ['-d', 'web-server', 'run'],
+        ['--device-id=linux', 'build', 'linux'],
         ['build', 'apk'],
       ]) {
         final result = await service.runFlutter(args, version);
@@ -170,6 +174,10 @@ void main() {
         ['--no-color', 'upgrade'],
         ['channel', 'beta'],
         ['--device-id', 'pub', 'upgrade'],
+        ['--ci', '-d', 'run', 'channel', 'beta'],
+        ['--device-id=pub', 'upgrade'],
+        ['--device-id'],
+        ['--unknown-option', 'pub', 'get'],
       ]) {
         final result = await service.runFlutter(args, version);
         expect(result.stdout, isEmpty, reason: args.join(' '));

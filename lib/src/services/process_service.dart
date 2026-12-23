@@ -48,8 +48,11 @@ class ProcessService extends ContextualService {
       '--no-version-check',
       '--suppress-analytics',
     };
-    final command = args.skipWhile(switches.contains).firstOrNull;
-    if (name == 'dart') return command != null && command != '--version';
+    if (name == 'dart') {
+      final command = args.skipWhile(switches.contains).firstOrNull;
+      return command != null && command != '--version';
+    }
+    if (name != 'flutter') return false;
 
     const flutterProjectCommands = {
       'analyze',
@@ -63,7 +66,19 @@ class ProcessService extends ContextualService {
       'run',
       'test',
     };
-    return name == 'flutter' && flutterProjectCommands.contains(command);
+    for (var i = 0; i < args.length; i++) {
+      final arg = args[i];
+      if (switches.contains(arg) || arg == '--ci') continue;
+      if (arg == '-d' || arg == '--device-id') {
+        // A device named "pub" must never opt an SDK upgrade into project Git.
+        i++;
+        continue;
+      }
+      if (arg.startsWith('--device-id=')) continue;
+      return flutterProjectCommands.contains(arg);
+    }
+
+    return false;
   }
 
   Map<String, String> _scrubbedGitEnvironment(

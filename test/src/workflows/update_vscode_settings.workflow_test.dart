@@ -87,6 +87,33 @@ void main() {
         );
       });
 
+      test('skips multiple workspaces without a unique project match',
+          () async {
+        final other = File(p.join(root.path, 'team.code-workspace'));
+        workspace.writeAsStringSync('{}');
+        other.writeAsStringSync('{}');
+
+        await update();
+
+        expect(workspace.readAsStringSync(), '{}');
+        expect(other.readAsStringSync(), '{}');
+      });
+
+      test('prefers the exact project name over a similar workspace', () async {
+        final name = p.basename(root.path);
+        final exact = File(p.join(root.path, '$name.code-workspace'));
+        final similar = File(p.join(root.path, '$name-dev.code-workspace'));
+        similar.writeAsStringSync('{}');
+        exact.writeAsStringSync('{}');
+
+        await update();
+
+        expect(similar.readAsStringSync(), '{}');
+        expect(jsonc.decode(exact.readAsStringSync()), {
+          'settings': {'dart.flutterSdkPath': '.fvm/versions/3.10.0'},
+        });
+      });
+
       test('preserves a BOM and escaped keys when updating null', () async {
         const source = '\uFEFF' r'{"dart\u002eflutterSdkPath":null}';
         settings.createSync(recursive: true);

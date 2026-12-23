@@ -70,48 +70,26 @@ class UpdateVsCodeSettingsWorkflow extends Workflow {
     return convertToPosixPath(sdkPath);
   }
 
-  /// Finds a VS Code workspace file in the project directory.
-  ///
-  /// Returns the most relevant workspace file or null if none is found.
-  /// Prioritizes files containing the project name if available.
+  /// Only choose among multiple workspaces when one matches the project name.
   File? _findWorkspaceFile(Project project) {
     try {
-      final dirContents = Directory(project.path).listSync(followLinks: false);
-      final workspaceFiles = <File>[];
+      final workspaces = Directory(project.path)
+          .listSync(followLinks: false)
+          .whereType<File>()
+          .where((file) => file.path.endsWith(kWorkspaceFileExt))
+          .toList();
+      if (workspaces.length < 2) return workspaces.firstOrNull;
 
-      // Collect all workspace files
-      for (final entity in dirContents) {
-        if (entity is File && entity.path.endsWith(kWorkspaceFileExt)) {
-          workspaceFiles.add(entity);
-        }
+      final name = p.basename(project.path).toLowerCase();
+      final match = workspaces
+          .where((file) =>
+              p.basenameWithoutExtension(file.path).toLowerCase() == name)
+          .singleOrNull;
+      if (match == null) {
+        logger.debug('Skipping workspace update. Multiple workspaces found.');
       }
 
-      if (workspaceFiles.isEmpty) {
-        return null;
-      }
-
-      // Log all found workspace files
-      if (workspaceFiles.length > 1) {
-        logger.debug('Found ${workspaceFiles.length} workspace files');
-      } else {
-        logger.debug(
-          'Found workspace file: ${p.basename(workspaceFiles.first.path)}',
-        );
-      }
-
-      // Prefer workspace files that might be related to the project
-      final projectName = p.basename(project.path).toLowerCase();
-      for (final file in workspaceFiles) {
-        final fileName = p.basenameWithoutExtension(file.path).toLowerCase();
-        if (fileName.contains(projectName) || projectName.contains(fileName)) {
-          logger.debug('Selected workspace file: ${p.basename(file.path)}');
-
-          return file;
-        }
-      }
-
-      // Fall back to the first workspace file
-      return workspaceFiles.first;
+      return match;
     } catch (e) {
       logger.debug('Error searching for workspace file: $e');
 

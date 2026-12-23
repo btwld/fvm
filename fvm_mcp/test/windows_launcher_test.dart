@@ -57,7 +57,7 @@ void main() {
 if "%1"=="--version" echo 4.3.2
 if "%1"=="--version" exit /b 0
 echo %*>>"%~dp0calls.txt"
-echo {"project":{"name":"sample"}}
+echo {"project":{"name":"sample","path":"C:/Project (demo)/test"}}
 '''
             .replaceAll('\n', '\r\n'),
       );
@@ -67,6 +67,7 @@ echo {"project":{"name":"sample"}}
       );
       const folder = r'C:\Project (demo)\test';
       final safe = await project(folder);
+      expect(safe.isError, isNot(true));
       expect((safe.content.single as TextContent).text, contains('sample'));
       for (final symbol in ['&', '|', '%', '^', '!', '"', '<', '>', '\n']) {
         final result = await project('private$symbol');

@@ -27,7 +27,7 @@ void main() {
     expect(result.exitCode, 0, reason: result.stderr.toString());
   });
 
-  Future<_Client> launch({bool readOnly = true}) async {
+  Future<_Client> launch({bool readOnly = true, bool initialize = true}) async {
     final process = await Process.start(
       executable,
       [if (readOnly) '--read-only'],
@@ -35,6 +35,7 @@ void main() {
     );
     addTearDown(() => process.kill());
     final client = _Client(process);
+    if (!initialize) return client;
     client.send(
       'initialize',
       id: 1,
@@ -110,6 +111,36 @@ void main() {
       await client.close();
     },
   );
+
+  test('SDK errors omit request data and stack traces', () async {
+    for (final (method, params) in <(String, Object)>[
+      ('initialize', {'clientInfo': 'private'}),
+      ('tools/list', ['private']),
+      ('private/unknown', {'value': 'private'}),
+    ]) {
+      final client = await launch(initialize: method != 'initialize');
+      client.send(method, id: 'bad', params: params);
+      final response = await client.next();
+      expect(response['id'], 'bad');
+      expect(response['error'], contains('code'));
+      expect(
+        response.toString(),
+        isNot(matches('private|package:|stack|data:')),
+      );
+      await client.close();
+    }
+  });
+
+  test('cancellation with an id is an invalid request', () async {
+    final client = await launch();
+    client.send('notifications/cancelled', id: 2, params: {'requestId': 1});
+    client.send('tools/list', id: 3);
+    final response = await client.next();
+    expect(response['id'], 2);
+    expect(response['error'], containsPair('code', -32600));
+    expect((await client.next())['id'], 3);
+    await client.close();
+  });
 
   for (final disconnect in [false, true]) {
     final event = disconnect ? 'disconnect' : 'cancellation';

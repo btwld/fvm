@@ -10,6 +10,7 @@ executables:
   fvm_mcp: fvm_mcp
 
 dependencies:
+  async: ^2.13.0
   dart_mcp: ^0.5.2
   process: ^5.0.6
   pub_semver: ^2.2.1

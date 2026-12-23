@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:async/async.dart' show StreamSinkTransformer;
 import 'package:dart_mcp/server.dart';
 import 'package:stream_channel/stream_channel.dart';
 
@@ -65,12 +66,37 @@ base class FvmMcpServer extends MCPServer with ToolsSupport {
       onProgress: (notification) => server.notifyProgress(notification),
     );
     server = FvmMcpServer._(
-      channel.changeStream(
-        (input) => input.where((line) => server._forward(line, channel.sink)),
-      ),
+      channel
+          .changeStream(
+            (input) =>
+                input.where((line) => server._forward(line, channel.sink)),
+          )
+          .transformSink(
+            StreamSinkTransformer<String, String>.fromHandlers(
+              handleData: _writeSdkMessage,
+            ),
+          ),
       tools,
     );
     return server;
+  }
+
+  // SDK errors can contain the original request and stack traces, including
+  // for methods (e.g. initialize) handled outside the tool dispatcher.
+  static void _writeSdkMessage(String line, EventSink<String> output) {
+    final envelope = line.contains('"error"') ? jsonDecode(line) : null;
+    if (envelope case {'error': {'code': final int code}, 'id': final id}) {
+      final message = switch (code) {
+        -32700 => 'Parse error',
+        -32600 => 'Invalid request',
+        -32601 => 'Method not found',
+        -32602 => 'Invalid params',
+        _ => 'Server error',
+      };
+      _error(output, id is String || id is int ? id : null, code, message);
+      return;
+    }
+    output.add(line);
   }
 
   // dart_mcp 0.5.2 drops the JSON-RPC id before calling tool handlers.
@@ -91,7 +117,15 @@ base class FvmMcpServer extends MCPServer with ToolsSupport {
     final params = message['params'];
     if (message['method'] == CancelledNotification.methodName) {
       final target = params is _Json ? params['requestId'] : null;
-      if (!message.containsKey('id') && (target is int || target is String)) {
+      if (message.containsKey('id')) {
+        final id = message['id'];
+        _error(
+          output,
+          id is String || id is int ? id : null,
+          -32600,
+          'Invalid request',
+        );
+      } else if (target is int || target is String) {
         _pending[target]?.cancel();
       }
       return false;
@@ -169,7 +203,12 @@ base class FvmMcpServer extends MCPServer with ToolsSupport {
     }
   }
 
-  void _error(StreamSink<String> output, Object? id, int code, String message) {
+  static void _error(
+    EventSink<String> output,
+    Object? id,
+    int code,
+    String message,
+  ) {
     output.add(
       jsonEncode({
         'jsonrpc': '2.0',

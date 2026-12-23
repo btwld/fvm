@@ -76,6 +76,29 @@ class ProjectService extends ContextualService {
     return project.pinnedVersion?.nameWithAlias;
   }
 
+  /// Computes the exact configuration an update will write.
+  static ProjectConfig updatedConfig(
+    Project project, {
+    Map<String, String>? flavors,
+    String? flutterSdkVersion,
+    bool? updateVscodeSettings,
+  }) {
+    final currentConfig = project.config ?? ProjectConfig();
+
+    // Merge flavors and set to null if empty
+    final mergedFlavors = flavors != null
+        ? {...?currentConfig.flavors, ...flavors}
+        : currentConfig.flavors;
+
+    return currentConfig.copyWith.$merge(
+      ProjectConfig(
+        flutter: flutterSdkVersion,
+        flavors: mergedFlavors?.isNotEmpty == true ? mergedFlavors : null,
+        updateVscodeSettings: updateVscodeSettings,
+      ),
+    );
+  }
+
   /// Update the project with new configurations
   ///
   /// The [project] parameter is the project to be updated. The optional parameters are:
@@ -90,19 +113,11 @@ class ProjectService extends ContextualService {
     String? flutterSdkVersion,
     bool? updateVscodeSettings,
   }) {
-    final currentConfig = project.config ?? ProjectConfig();
-
-    // Merge flavors and set to null if empty
-    final mergedFlavors = flavors != null
-        ? {...?currentConfig.flavors, ...flavors}
-        : currentConfig.flavors;
-
-    final config = currentConfig.copyWith.$merge(
-      ProjectConfig(
-        flutter: flutterSdkVersion,
-        flavors: mergedFlavors?.isNotEmpty == true ? mergedFlavors : null,
-        updateVscodeSettings: updateVscodeSettings,
-      ),
+    final config = updatedConfig(
+      project,
+      flavors: flavors,
+      flutterSdkVersion: flutterSdkVersion,
+      updateVscodeSettings: updateVscodeSettings,
     );
 
     // Update flavors

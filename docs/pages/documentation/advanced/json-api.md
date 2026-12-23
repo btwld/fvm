@@ -39,7 +39,8 @@ fvm api cleanup [--compress]
 
 Patch upgrades include the project directory and the `fvm` arguments to run.
 `unused` is the same unpinned set as `fvm api list` `unreferencedVersions`.
-`removable` is what `fvm cleanup --remove-unused` would delete.
+`removable` lists candidates for `fvm cleanup --remove-unused`. FVM rechecks
+each candidate before deletion.
 
 ### context
 
@@ -119,7 +120,11 @@ fvm api list [options]
 `unreferencedVersions`: recorded roots that still load as configured FVM
 projects, plus the project you run the command from when it is configured.
 `unreferencedVersions` lists installed versions that none of them pin (the
-global version is never listed).
+global version is never listed). If FVM cannot read a registered project's
+configuration, `versions` still lists cached SDKs and `unreferencedVersions`
+is empty. Both `api list` and `api cleanup` include a `usageWarning` string
+only when pin data is incomplete. In that case `unused` and `removable` are
+empty and automatic removal is blocked. Run `fvm list` for the affected paths.
 Roots are recorded when you run `fvm use` or `fvm install` inside them, so
 treat `unreferencedVersions` as a hint rather than proof that an SDK is unused.
 
@@ -158,8 +163,10 @@ fvm api cleanup [--compress]
 Patch upgrades only consolidate exact stable releases within the same cached
 major/minor line and fork. Channel-qualified pins such as `3.10.0@beta` are
 not upgraded. `unused` is the same unpinned set as `unreferencedVersions`.
-`removable` omits versions that `upgrades` still recommend as targets.
-Project actions include `workingDirectory`; global actions do not. Each
+`removable` omits recommended patch targets, custom SDKs and directories FVM
+cannot verify as managed Git checkouts. Both `unused` and `removable` are
+empty if any registered project's configuration cannot be read.
+Only project actions include `workingDirectory`. Each
 action's `arguments` are the tokens after `fvm`.
 
 ### `releases`

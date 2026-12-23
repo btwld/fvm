@@ -1,5 +1,32 @@
 # FVM GitHub Workflows
 
+## Hosted runner policy
+
+FVM CLI version tag pushes publish macOS and Windows downloads and update
+Homebrew and Chocolatey after the core release succeeds. Manual dispatches
+of the release workflow skip those two platform jobs. Regular tests and MCP
+releases use Linux runners. Standalone macOS, Windows, Homebrew and ARM64
+smoke jobs remain paused to limit compute usage.
+
+## Draft pull requests
+
+`test.yml`, `test-install.yml`, and `test-docs.yml` are the workflows with a
+`pull_request` trigger. Each listens for `opened`, `synchronize`, `reopened`,
+and `ready_for_review`. Every job in those workflows is skipped while
+`github.event.pull_request.draft` is true, including scope selection and
+validation. Push, schedule, manual dispatch, and reusable release calls are
+unchanged. Marking the pull request ready for review runs CI. A draft run
+skips jobs; it does not fail a gate job.
+
+## Flutter release feeds
+
+`data.yaml` refreshes the macOS, Windows, and Linux JSON release feeds hourly
+at minute 17, or on manual dispatch. It validates all three responses before
+changing files and commits changed feeds together. Semantically unchanged JSON
+does not create a commit. The Python fetcher and its offline failure/no-change
+tests live under `.github/scripts/`; Deno and the retired Flat action are no
+longer required.
+
 ## Active Workflows
 
 ### `release.yml`
@@ -11,16 +38,16 @@
    - 📦 pub.dev
    - 🐧 GitHub Linux binaries
    - Uses cli_pkg's `pkg-github-release` to create GitHub release from CHANGELOG
-3. **Deploy** - Deploy to all platforms simultaneously:
+3. **Deploy** - Docker runs after the core release. Native jobs require a `v*` tag push.
    - 🍎 GitHub macOS binaries + Homebrew
    - 🪟 GitHub Windows binaries + Chocolatey
    - 🐳 Docker Hub
 
 > Release Grinder tasks now live in `tool/release_tool` and require Dart SDK ≥ 3.8.
 > Run release commands from that directory (e.g. `cd tool/release_tool && dart pub get && dart run grinder pkg-github-release`).
-> CI pins this toolchain via the `RELEASE_DART_SDK` environment variable (currently `3.9.0`,
-> aligned with our Homebrew formula) while the rest of the repo targets the
-> lower (`>=3.6.0`) constraint for everyday development.
+> CI pins the release toolchain via `RELEASE_DART_SDK` (currently `3.9.0`).
+> The [Homebrew formula](https://github.com/btwld/homebrew-fvm/blob/master/fvm.rb)
+> pins its own SDK to compile the CLI from source.
 
 **Usage**:
 1. Update `pubspec.yaml` version
@@ -29,7 +56,7 @@
 4. Commit changes
 5. Tag with `v` prefix: `git tag v4.0.0-beta.3`
 6. Push tag: `git push origin v4.0.0-beta.3`
-7. Everything deploys automatically!
+7. Verify Linux, macOS and Windows downloads, pub.dev, Docker, Homebrew and Chocolatey.
 
 ### `release-fvm-mcp.yml`
 **Trigger**: Git tag push with `fvm-mcp-v*` pattern + manual dispatch  
@@ -39,7 +66,7 @@
    - Tag must match `fvm-mcp-v<semver>`
    - Tag version must match `fvm_mcp/pubspec.yaml`
    - Tag version must match `fvm_mcp/lib/src/server.dart` default server version
-2. **Build** - Compile binaries on all supported runners:
+2. **Build** - Compile Linux binaries; the other runner entries are paused:
    - 🐧 Linux (`tar.gz`)
    - 🍎 macOS (`tar.gz`)
    - 🪟 Windows (`zip`)
@@ -57,12 +84,12 @@
 7. `release-fvm-mcp.yml` publishes release assets automatically
 
 ### `test.yml`
-**Trigger**: Push, PR, workflow_call  
+**Trigger**: Push, non-draft pull request, workflow_call, manual dispatch  
 **Purpose**: Run all tests and quality checks  
 **Used by**: Other workflows for validation before deployment
 
 ### `test-install.yml` 
-**Trigger**: Manual dispatch  
+**Trigger**: Push and non-draft pull request when install scripts change, plus manual dispatch  
 **Purpose**: Test FVM installation across different platforms
 
 ## Standalone Deploy Workflows
@@ -91,7 +118,7 @@
    - `release.yml` triggers automatically on tag push
    - cli_pkg creates GitHub release from CHANGELOG content
    - Monitor progress in [Actions](https://github.com/btwld/fvm/actions)
-   - All platforms deployed simultaneously
+   - Confirm that both native jobs have uploaded their archives before announcing the release
 
 ### 🧩 FVM MCP Release (Standalone)
 
@@ -107,16 +134,12 @@
 
 3. **Automatic MCP Deployment**
    - `release-fvm-mcp.yml` validates version alignment
-   - Builds Linux/macOS/Windows standalone binaries
+   - Builds Linux standalone binaries; macOS and Windows are paused
    - Publishes assets and checksums to the tagged GitHub release
 
 ### ⚡ Emergency Release (Alternative)
 
-For hotfixes or platform-specific urgent updates, use individual platform workflows:
-
-- Manual dispatch `deploy_homebrew.yml` for Homebrew-only updates
-- Manual dispatch `deploy_docker.yml` for Docker-only updates
-- Manual dispatch individual platform workflows as needed
+For Docker-only updates, use `deploy_docker.yml`. Retry failed native jobs from the original CLI tag run. The standalone native deployment workflows remain paused.
 
 ## Version Management
 
@@ -144,3 +167,16 @@ For hotfixes or platform-specific urgent updates, use individual platform workfl
 - Check platform-specific tokens (Chocolatey, Homebrew, Docker)
 - Verify runner OS matches deployment target
 - Review build logs for specific error details
+
+
+
+### Integration scope
+
+`Test CLI` keeps root, MCP and release-tool unit tests on every non-draft run.
+Draft pull requests skip every job. Only non-draft PRs changing exclusively
+`fvm_mcp/`, `tool/release_tool/` and optional root Markdown skip the
+SDK-download integration and v3 migration jobs. This
+uses the verified PR merge diff rather than a branch-name exception. Any CLI,
+dependency, shared fixture, tooling, workflow or unknown path runs both heavy
+suites. Main/develop pushes, manual and reusable workflow calls always run
+them; missing or uncertain Git history also requests the full suites.

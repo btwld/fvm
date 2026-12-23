@@ -2,6 +2,7 @@ import 'package:fvm/src/models/flutter_version_model.dart';
 import 'package:fvm/src/models/project_model.dart';
 import 'package:fvm/src/services/cache_service.dart';
 import 'package:fvm/src/services/cleanup_service.dart';
+import 'package:fvm/src/services/git_service.dart';
 import 'package:fvm/src/services/project_registry_service.dart';
 import 'package:test/test.dart';
 
@@ -207,6 +208,7 @@ void main() {
         flutter: '3.10.0',
       );
       final context = TestFactory.fastContext();
+      (context.get<GitService>() as FakeGitService).managedSdkOverride = true;
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('3.10.0'));
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('3.10.1'));
       FakeFlutterSdkFixture.install(context, FlutterVersion.parse('3.10.5'));

@@ -8,6 +8,7 @@ import 'package:pub_semver/pub_semver.dart';
 import '../models/cache_flutter_version_model.dart';
 import '../models/flutter_version_model.dart';
 import '../utils/exceptions.dart';
+import '../utils/exclusive_move.dart';
 import '../utils/extensions.dart';
 import '../utils/file_utils.dart';
 import 'base_service.dart';
@@ -69,11 +70,14 @@ class CacheService extends ContextualService {
   }
 
   /// Returns true when the cached version can be treated as a match.
-  /// Channels, git refs, and missing SDK metadata don't provide a reliable
-  /// semantic version to compare, so they are treated as matching.
+  /// Channels, git refs, custom local SDKs, and missing SDK metadata don't
+  /// provide a reliable semantic version to compare, so they are treated as
+  /// matching. A custom SDK directory name is a label, not the Flutter
+  /// version reported by the SDK.
   bool _verifyVersionMatch(CacheFlutterVersion version) {
     if (version.isChannel) return true;
     if (version.isUnknownRef) return true;
+    if (version.isCustom) return true;
     final cached = version.flutterSdkVersion;
     if (cached == null) return true;
 
@@ -104,6 +108,17 @@ class CacheService extends ContextualService {
     return CacheFlutterVersion.fromVersion(version, directory: versionDir.path);
   }
 
+  /// Only identify an SDK when the parsed name maps back to this exact slot.
+  CacheFlutterVersion? installedVersionAt(Directory directory) {
+    if (!_looksLikeFlutterSdk(directory)) return null;
+    final name = _relativeVersionNameFromCachePath(directory.path);
+    if (name == null) return null;
+    final sdk = getVersion(FlutterVersion.parse(name));
+    return sdk != null && path.equals(sdk.directory, directory.path)
+        ? sdk
+        : null;
+  }
+
   /// Lists all installed Flutter SDK versions, sorted newest first.
   Future<List<CacheFlutterVersion>> getAllVersions() async {
     final versionsDir = Directory(context.versionsCachePath);
@@ -112,22 +127,17 @@ class CacheService extends ContextualService {
     final cacheVersions = <CacheFlutterVersion>[];
 
     Future<void> processDirectory(Directory dir, {String? forkName}) async {
-      if (_looksLikeFlutterSdk(dir)) {
-        try {
-          final name = _relativeVersionNameFromCachePath(dir.path);
-          if (name == null) return;
-          final version = FlutterVersion.parse(name);
-
-          final cacheVersion = getVersion(version);
-          if (cacheVersion != null) {
-            cacheVersions.add(cacheVersion);
-          }
-        } on FormatException catch (e) {
-          logger.debug('Skipping invalid version directory ${dir.path}: $e');
-        } catch (e) {
-          logger.warn('Error processing ${dir.path}: $e');
+      try {
+        final sdk = installedVersionAt(dir);
+        if (sdk != null) {
+          cacheVersions.add(sdk);
+          return;
         }
-
+      } on FormatException catch (e) {
+        logger.debug('Skipping invalid version directory ${dir.path}: $e');
+        return;
+      } catch (e) {
+        logger.warn('Error processing ${dir.path}: $e');
         return;
       }
 
@@ -311,29 +321,48 @@ class CacheService extends ContextualService {
       );
     }
 
-    final versionDir = Directory(version.directory);
-    if (!versionDir.existsSync()) return;
-
-    final versionString =
-        version.fromFork ? '${version.fork}/$sdkVersion' : sdkVersion;
-    final targetVersion = FlutterVersion.parse(versionString);
-    final newDir = getVersionCacheDir(targetVersion);
-
-    if (newDir.existsSync()) {
-      newDir.deleteSync(recursive: true);
+    final source = getVersionCacheDir(version);
+    final target = FlutterVersion.parse(sdkVersion);
+    final parent = version.fromFork
+        ? path.join(context.versionsCachePath, version.fork!)
+        : context.versionsCachePath;
+    if (!target.isRelease ||
+        target.fromFork ||
+        target.releaseChannel != null ||
+        !path.equals(source.path, version.directory) ||
+        !path.equals(source.parent.path, parent) ||
+        !path.isWithin(context.versionsCachePath, source.path) ||
+        [context.versionsCachePath, parent, source.path].any((dir) =>
+            FileSystemEntity.typeSync(dir, followLinks: false) !=
+            FileSystemEntityType.directory)) {
+      throw AppException(
+          'Cannot safely relocate the SDK at ${version.directory}.');
     }
 
-    // renameSync requires the parent directory to exist
-    if (targetVersion.fromFork) {
-      final forkDir = Directory(
-        path.join(context.versionsCachePath, targetVersion.fork!),
+    // Both the primary checkout and its worktrees store path references.
+    // A plain directory rename would leave the other side pointing at the
+    // old location. Listing also fails closed on inaccessible metadata.
+    final gitDir = path.join(source.path, '.git');
+    if (FileSystemEntity.typeSync(gitDir, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        Directory(gitDir).listSync(followLinks: false).any((entry) => const {
+              'worktrees',
+              'commondir'
+            }.contains(path.basename(entry.path)))) {
+      throw AppException(
+        'Cannot safely move ${source.path}. Check for linked Git worktrees.',
       );
-      if (!forkDir.existsSync()) {
-        forkDir.createSync(recursive: true);
-      }
     }
 
-    versionDir.renameSync(newDir.path);
+    final destination = path.join(parent, sdkVersion);
+    if (FileSystemEntity.typeSync(destination, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      throw AppException(
+        'Cannot move ${source.path} to $destination because it already exists. '
+        'Check both SDKs before retrying.',
+      );
+    }
+    moveDirectoryExclusively(source.path, destination);
   }
 
   /// Determines if [configured] and [cached] versions should be considered

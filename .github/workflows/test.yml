@@ -10,6 +10,13 @@ on:
         default: "3.10.0"
 
   pull_request:
+    # Job conditions skip every job while the pull request is a draft.
+    # ready_for_review runs CI once it is marked ready.
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
     paths-ignore:
       - "docs/**"
       - "README.md"
@@ -51,17 +58,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    if: ${{ github.event.pull_request.draft != true }}
+    name: Select integration scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      integration: ${{ steps.scope.outputs.integration }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Test integration scope
+        run: |
+          python3 -m unittest discover -s .github/scripts -p 'test_ci_scope.py'
+          python3 -m unittest discover -s .github/scripts -p 'test_ci_draft.py'
+      - id: scope
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # Reusable workflows inherit the caller's event_name. Their declared
+          # SDK input (including its default) identifies a reusable invocation.
+          REUSABLE_CALL: ${{ inputs.sdk-version != '' }}
+        run: python3 .github/scripts/ci_scope.py
+
   # ─────────────────────────────────────────────────────────────────────────────
   # Unit Tests - Run first for fast feedback
   # ─────────────────────────────────────────────────────────────────────────────
   test:
+    needs: changes
+    if: ${{ github.event.pull_request.draft != true && !cancelled() }}
     name: Test
     timeout-minutes: 30
     runs-on: ubuntu-latest
-    env:
-      DCM_CI_KEY: ${{ secrets.DCM_CI_KEY }}
-      DCM_EMAIL: ${{ secrets.DCM_EMAIL }}
     steps:
+      - name: Require valid integration scope
+        env:
+          SCOPE_RESULT: ${{ needs.changes.result }}
+          INTEGRATION: ${{ needs.changes.outputs.integration }}
+        run: |
+          test "$SCOPE_RESULT" = success
+          case "$INTEGRATION" in true|false) ;; *) exit 1 ;; esac
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -76,22 +113,8 @@ jobs:
 
       - uses: invertase/github-action-dart-analyzer@v1
         with:
-          fatal-infos: false
+          fatal-infos: true
 
-      # DCM >=1.38.2 refuses to run on CI without a license (DCM_CI_KEY and
-      # DCM_EMAIL). Skip the steps when the repo has no license secrets; the
-      # husky pre-commit/pre-push hooks still run a licensed `dcm analyze lib`
-      # locally. Adding the secrets re-enables DCM here automatically.
-      - name: Install DCM
-        if: env.DCM_CI_KEY != '' && env.DCM_EMAIL != ''
-        uses: CQLabs/setup-dcm@v1
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Run DCM
-        if: env.DCM_CI_KEY != '' && env.DCM_EMAIL != ''
-        run: dcm analyze lib fvm_mcp/lib
-      
       - name: Install lcov
         run: sudo apt-get install lcov
 
@@ -139,6 +162,8 @@ jobs:
 
 
   test-os:
+    # Paused to limit GitHub Actions usage. Keep the draft guard when unpausing.
+    if: ${{ github.event.pull_request.draft != true && false }}
     name: Test on ${{ matrix.os }}
     timeout-minutes: 45
     runs-on: ${{ matrix.os }}
@@ -180,15 +205,14 @@ jobs:
   integration-test:
     name: Integration Tests on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    needs: [test, test-os]
+    needs: [test, changes]
     timeout-minutes: 45
-    # Skip heavy integration tests for the fvm-mcp PR branch (MCP-only changes).
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'fvm-mcp'
+    if: ${{ github.event.pull_request.draft != true && needs.changes.outputs.integration == 'true' }}
 
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest]
 
     steps:
       - name: Checkout
@@ -212,6 +236,8 @@ jobs:
         run: dart run grinder integration-test
 
   migration-test:
+    needs: changes
+    if: ${{ github.event.pull_request.draft != true && needs.changes.outputs.integration == 'true' }}
     name: Migration Test on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -219,7 +245,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest]
 
     steps:
       - name: Checkout
@@ -242,3 +268,5 @@ jobs:
         env:
           RUN_MIGRATION_IT: "true"
         run: dart test test/integration/migration_from_v3_test.dart
+
+

@@ -128,7 +128,6 @@ class FlutterVersion with FlutterVersionMappable {
       }
 
       // Validate format - Version.parse throws FormatException on invalid input
-      // ignore: avoid-unused-instances
       Version.parse(checkVersion);
 
       // Use the original version string (preserving v if present)

@@ -1,80 +1,145 @@
-import 'dart:async';
 import 'dart:io';
 
+import 'package:io/io.dart' show isExecutable;
 import 'package:path/path.dart' as p;
+import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
 import '../models/project_model.dart';
+import '../services/cache_service.dart';
 import '../utils/constants.dart';
 import '../utils/convert_posix_path.dart';
+import 'update_project_references.workflow.dart';
 import 'workflow.dart';
 
 /// Configures the SDK path in melos.yaml or the melos section of pubspec.yaml.
 class UpdateMelosSettingsWorkflow extends Workflow {
   const UpdateMelosSettingsWorkflow(super.context);
 
-  /// Stop at the nearest configuration, even if the update is declined.
-  void _findAndUpdateSettings(Project project) {
+  /// Resolve the Melos generation locally, without invoking pub or Melos.
+  bool? _usesPubspec(Directory root, Object? dependency) {
+    final constraint = dependency is String
+        ? VersionConstraint.parse(dependency)
+        : VersionConstraint.any;
+    final lock = File(p.join(root.path, 'pubspec.lock'));
+    if (FileSystemEntity.typeSync(lock.path, followLinks: false) ==
+        FileSystemEntityType.file) {
+      final packages = loadYaml(lock.readAsStringSync())?['packages'];
+      if (packages?['melos']?['version'] case final String value) {
+        final version = Version.parse(value);
+        if (!constraint.allows(version)) return null;
+
+        return version.major >= 7;
+      }
+    }
+
+    final modern = VersionRange(min: Version(7, 0, 0), includeMin: true);
+    if (modern.allowsAll(constraint)) return true;
+    if (!modern.allowsAny(constraint)) return false;
+
+    return null;
+  }
+
+  /// Workspace members inherit the root installation, even if they contain
+  /// their own melos block. Never cross an independent workspace or Git root.
+  ({File file, YamlEditor editor})? _findSettings(Project project) {
     var directory = Directory(project.path);
+    var seekingWorkspace = false;
     while (true) {
-      // Preserve the existing behavior for projects with a standalone file.
-      for (final name in ['melos.yaml', 'pubspec.yaml']) {
-        final file = File(p.join(directory.path, name));
-        final type = FileSystemEntity.typeSync(file.path, followLinks: false);
-        if (type == FileSystemEntityType.notFound) continue;
-        if (type != FileSystemEntityType.file) {
-          logger.debug('Skipping non-regular file: ${file.path}');
-
-          return;
-        }
-
-        try {
-          final editor = YamlEditor(file.readAsStringSync());
-          final root = editor.parseAt([]);
-          if (root is! YamlMap) return;
-          final inPubspec = name == 'pubspec.yaml';
-          if (inPubspec && !root.containsKey('melos')) continue;
-          final settings = inPubspec ? root['melos'] : root;
-          if (settings is! YamlMap) return;
-
-          _updateSdkPath(project, file, editor, settings['sdkPath']);
-        } on YamlException catch (e) {
-          logger.err(
-            'Error parsing $name: ${e.message}\n'
-            'Please ensure your $name is valid YAML format.',
-          );
-        } catch (e) {
-          logger.err('Failed to update $name: $e');
-        }
-
-        return;
+      final pubspec = File(p.join(directory.path, 'pubspec.yaml'));
+      final legacy = File(p.join(directory.path, 'melos.yaml'));
+      final type = FileSystemEntity.typeSync(pubspec.path, followLinks: false);
+      if (type != FileSystemEntityType.file &&
+          type != FileSystemEntityType.notFound) {
+        return null;
       }
 
-      // A worktree has a .git file instead of a directory.
+      final editor = type == FileSystemEntityType.file
+          ? YamlEditor(pubspec.readAsStringSync())
+          : null;
+      final yaml = editor?.parseAt([]) as YamlMap?;
+      final workspace = yaml?['workspace'] is YamlList;
+      if (yaml?['resolution'] == 'workspace') {
+        seekingWorkspace = true;
+      } else if (!seekingWorkspace || workspace) {
+        final hasConfig = yaml?.containsKey('melos') == true;
+        final dependency = yaml?['dev_dependencies']?['melos'] ??
+            yaml?['dependencies']?['melos'];
+        final legacyType =
+            FileSystemEntity.typeSync(legacy.path, followLinks: false);
+        final hasLegacy = legacyType != FileSystemEntityType.notFound;
+        if (hasConfig || dependency != null || hasLegacy) {
+          final modern = switch (dependency) {
+            null when hasConfig && !hasLegacy => true,
+            null when !hasConfig && !workspace => false,
+            null => null,
+            _ => _usesPubspec(directory, dependency),
+          };
+          if (modern == null) {
+            logger.warn('Cannot determine which Melos configuration to use in '
+                '${directory.path}. Leaving pubspec.yaml and melos.yaml unchanged.');
+          } else if (modern && (hasConfig || workspace)) {
+            return (file: pubspec, editor: editor!);
+          } else if (!modern && legacyType == FileSystemEntityType.file) {
+            return (
+              file: legacy,
+              editor: YamlEditor(legacy.readAsStringSync())
+            );
+          }
+
+          return null;
+        }
+        if (workspace) return null;
+      }
+
       final git = p.join(directory.path, '.git');
       if (FileSystemEntity.typeSync(git, followLinks: false) !=
               FileSystemEntityType.notFound ||
           directory.parent.path == directory.path) {
-        return;
+        return null;
       }
       directory = directory.parent;
     }
   }
 
-  void _updateSdkPath(
+  Future<bool> _usableSdk(Project project, String path) async {
+    if (!context.privilegedAccess || !Link(path).existsSync()) return false;
+    final pinned =
+        get<CacheService>().getVersionCacheDir(project.pinnedVersion!);
+    if (!pinned.existsSync() ||
+        !Directory(path).existsSync() ||
+        !p.equals(Directory(path).resolveSymbolicLinksSync(),
+            pinned.resolveSymbolicLinksSync())) {
+      return false;
+    }
+    for (final tool in [dartExecFileName, flutterExecFileName]) {
+      final executable = File(p.join(path, 'bin', tool));
+      if (!executable.existsSync() || !await isExecutable(executable.path)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  Future<void> _updateSdkPath(
     Project project,
     File file,
     YamlEditor editor,
-    Object? currentSdkPath,
-  ) {
+  ) async {
     final inPubspec = p.basename(file.path) == 'pubspec.yaml';
+    final root = editor.parseAt([]);
+    if (root is! YamlMap) return;
+    final createMapping = inPubspec && !root.containsKey('melos');
+    final settings = inPubspec ? root['melos'] : root;
+    if (!createMapping && settings is! YamlMap) return;
+    final currentSdkPath = settings?['sdkPath'];
+    final sdkLink = p.join(
+        project.localFvmPath, UpdateProjectReferencesWorkflow.flutterSdkLink);
     final name = inPubspec ? 'pubspec.yaml (melos)' : 'melos.yaml';
     final expectedSdkPath = convertToPosixPath(
-      p.relative(
-        p.join(project.localFvmPath, 'flutter_sdk'),
-        from: file.parent.path,
-      ),
+      p.relative(sdkLink, from: file.parent.path),
     );
 
     if (currentSdkPath == expectedSdkPath) {
@@ -96,6 +161,14 @@ class UpdateMelosSettingsWorkflow extends Workflow {
       return;
     }
 
+    if (!await _usableSdk(project, sdkLink)) {
+      logger.warn(
+          'Skipping $name because $sdkLink is unavailable or does not match the selected SDK.');
+      return;
+    }
+    if (inPubspec || file.parent.path != project.path) {
+      logger.info('Changing ${file.path} affects the entire Melos workspace.');
+    }
     final add = currentSdkPath == null;
     if (add) logger.info('Detected $name without FVM configuration.');
     final confirm = logger.confirm(
@@ -111,14 +184,19 @@ class UpdateMelosSettingsWorkflow extends Workflow {
     }
 
     // A user or editor may have changed the file while we waited for input.
-    if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
+    if (!await _usableSdk(project, sdkLink) ||
+        FileSystemEntity.typeSync(file.path, followLinks: false) !=
             FileSystemEntityType.file ||
         file.readAsStringSync() != editor.toString()) {
       logger.warn('Skipped $name because it changed during confirmation.');
 
       return;
     }
-    editor.update([if (inPubspec) 'melos', 'sdkPath'], expectedSdkPath);
+    if (createMapping) {
+      editor.update(['melos'], {'sdkPath': expectedSdkPath});
+    } else {
+      editor.update([if (inPubspec) 'melos', 'sdkPath'], expectedSdkPath);
+    }
     file.writeAsStringSync(editor.toString());
     if (add) {
       logger.success('Added FVM Flutter SDK path to $name');
@@ -127,13 +205,13 @@ class UpdateMelosSettingsWorkflow extends Workflow {
     }
   }
 
-  FutureOr<void> call(Project project) {
+  Future<void> call(Project project) async {
     if (project.config?.updateMelosSettings == false) {
       logger.debug(
         '$kPackageName does not manage Melos settings for this project.',
       );
 
-      return null;
+      return;
     }
 
     if (project.pinnedVersion == null) {
@@ -141,9 +219,17 @@ class UpdateMelosSettingsWorkflow extends Workflow {
         'Skipping Melos settings update - no pinned Flutter version.',
       );
 
-      return null;
+      return;
     }
 
-    _findAndUpdateSettings(project);
+    try {
+      final settings = _findSettings(project);
+      if (settings == null) return;
+      await _updateSdkPath(project, settings.file, settings.editor);
+    } on YamlException catch (e) {
+      logger.err('Error parsing Melos configuration: ${e.message}');
+    } catch (e) {
+      logger.err('Failed to update Melos configuration: $e');
+    }
   }
 }

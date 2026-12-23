@@ -15,9 +15,17 @@ Melos requires a `pubspec.yaml` at the root of the monorepo. Running `fvm use` a
 
 ### Automatic Melos Configuration
 
-When you run `fvm use`, FVM looks for the nearest `melos.yaml` or existing
-`melos` mapping in `pubspec.yaml`, up to and including the Git root. If both
-exist in the same directory, FVM uses `melos.yaml`.
+When you run `fvm use` in a Dart workspace member, FVM looks for the owning
+workspace root. Melos 7 and 8 read `melos.sdkPath` from the root `pubspec.yaml`.
+Melos 6 uses `sdkPath` in `melos.yaml`. FVM checks local dependency and lockfile
+information without installing Melos. It stops at independent workspaces and
+Git boundaries. When the files conflict and the version is unclear, or the
+selected SDK link is unavailable, FVM skips the edit.
+
+Changing the workspace SDK affects all members. For example, pinning an SDK
+inside `apps/client` can set the root path to `apps/client/.fvm/flutter_sdk`.
+Prefer pinning at the root when all members share one SDK. Melos gives
+`--sdk-path` priority over `MELOS_SDK_PATH`, then uses the configured path.
 
 FVM asks before adding `sdkPath` or changing an existing FVM path. The path is
 relative to the file that contains the Melos configuration. Declining the
@@ -44,7 +52,7 @@ If you prefer to manage the configuration manually or want to disable automatic 
    }
    ```
 
-2. To manually set the SDK path in `melos.yaml`:
+2. For Melos 6, set the SDK path in `melos.yaml` manually.
    ```yaml
    name: my_workspace
    packages:

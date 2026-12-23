@@ -1,8 +1,11 @@
 import 'dart:io';
 
 import 'package:fvm/src/models/config_model.dart';
+import 'package:fvm/src/models/project_model.dart';
 import 'package:fvm/src/services/logger_service.dart';
 import 'package:fvm/src/services/project_service.dart';
+import 'package:fvm/src/utils/constants.dart';
+import 'package:fvm/src/utils/context.dart';
 import 'package:fvm/src/workflows/update_melos_settings.workflow.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -10,6 +13,15 @@ import 'package:yaml/yaml.dart';
 
 import '../../testing_utils.dart';
 import 'test_logger.dart';
+
+void linkSdk(FvmContext context, Project project) {
+  final version = project.pinnedVersion;
+  if (version == null) return;
+  final sdk = FakeFlutterSdkFixture.install(context, version);
+  final link = Link(p.join(project.localFvmPath, 'flutter_sdk'));
+  if (link.existsSync()) link.deleteSync();
+  link.createSync(sdk.directory, recursive: true);
+}
 
 void main() {
   group('UpdateMelosSettingsWorkflow', () {
@@ -39,6 +51,8 @@ void main() {
         Directory? from,
         bool confirm = true,
         bool enabled = true,
+        bool installSdk = true,
+        bool privileged = true,
       }) async {
         final directory = from ?? root;
         createProjectConfig(
@@ -46,6 +60,7 @@ void main() {
           directory,
         );
         final context = TestFactory.context(
+          privilegedAccess: privileged,
           generators: {
             Logger: (context) => TestLogger(context)
               ..setConfirmResponse('configure', confirm)
@@ -55,6 +70,7 @@ void main() {
         final project = context.get<ProjectService>().findAncestor(
               directory: directory,
             );
+        if (installSdk) linkSdk(context, project);
         await UpdateMelosSettingsWorkflow(context)(project);
 
         return context.get<Logger>();
@@ -126,7 +142,8 @@ other:
         }
       });
 
-      test('honors worktree boundaries and prefers a local melos.yaml',
+      test(
+          'honors worktree boundaries and skips conflicting files without version evidence',
           () async {
         const source = 'name: root\nmelos: {}\n';
         pubspec.writeAsStringSync(source);
@@ -139,8 +156,112 @@ other:
         final legacy = File(p.join(root.path, 'melos.yaml'))
           ..writeAsStringSync('name: legacy\n');
         await runUpdate();
+        expect(legacy.readAsStringSync(), 'name: legacy\n');
+        expect(pubspec.readAsStringSync(), source);
+      });
+
+      Directory createMember(Directory parent) {
+        final child = Directory(p.join(parent.path, 'apps', 'client'))
+          ..createSync(recursive: true);
+        File(p.join(child.path, 'pubspec.yaml')).writeAsStringSync(
+          'name: client\nresolution: workspace\nmelos: {}\n',
+        );
+        return child;
+      }
+
+      test('selects the owning pubspec over member and stale standalone files',
+          () async {
+        final child = createMember(root);
+        final member = File(p.join(child.path, 'pubspec.yaml'));
+        final original = member.readAsStringSync();
+        const source = 'name: root\nworkspace: [apps/client]\n'
+            'dev_dependencies: {melos: ^8.0.0}\nmelos: {}\n';
+        pubspec.writeAsStringSync(source);
+        final legacy = File(p.join(root.path, 'melos.yaml'))
+          ..writeAsStringSync('name: legacy\n');
+        await runUpdate(from: child);
+        expect(pubspec.readAsStringSync(),
+            contains('sdkPath: apps/client/.fvm/flutter_sdk'));
+        expect(legacy.readAsStringSync(), 'name: legacy\n');
+        expect(member.readAsStringSync(), original);
+      });
+
+      test('resolves an ambiguous constraint with the local lockfile',
+          () async {
+        const source =
+            'name: root\ndev_dependencies: {melos: any}\nmelos: {}\n';
+        pubspec.writeAsStringSync(source);
+        final legacy = File(p.join(root.path, 'melos.yaml'))
+          ..writeAsStringSync('name: legacy\n');
+        final lock = File(p.join(root.path, 'pubspec.lock'));
+        lock.writeAsStringSync('packages: {melos: {version: 7.8.2}}\n');
+        await runUpdate();
+        expect(
+            pubspec.readAsStringSync(), contains('sdkPath: .fvm/flutter_sdk'));
+        expect(legacy.readAsStringSync(), 'name: legacy\n');
+
+        pubspec.writeAsStringSync(source);
+        lock.writeAsStringSync('packages: {melos: {version: 6.3.3}}\n');
+        await runUpdate();
+        expect(pubspec.readAsStringSync(), source);
         expect(
             legacy.readAsStringSync(), contains('sdkPath: .fvm/flutter_sdk'));
+      });
+
+      test(
+          'stops at inner workspace and creates a missing mapping only with consent',
+          () async {
+        const source = 'name: root\nmelos: {}\n';
+        pubspec.writeAsStringSync(source);
+        final inner = Directory(p.join(root.path, 'inner'))..createSync();
+        final child = createMember(inner);
+        File(p.join(child.path, 'pubspec.yaml')).writeAsStringSync(
+          'name: client\nresolution: workspace\n',
+        );
+        final local = File(p.join(inner.path, 'pubspec.yaml'));
+        const plain = 'name: inner\nworkspace: [apps/client]\n';
+        local.writeAsStringSync(plain);
+        await runUpdate(from: child);
+        expect(pubspec.readAsStringSync(), source);
+        expect(local.readAsStringSync(), plain);
+        const modern = '${plain}dev_dependencies: {melos: ^7.0.0}\n';
+        local.writeAsStringSync(modern);
+        await runUpdate(from: child, confirm: false);
+        expect(local.readAsStringSync(), modern);
+        await runUpdate(from: child);
+        expect(pubspec.readAsStringSync(), source);
+        final yaml = loadYaml(local.readAsStringSync()) as YamlMap;
+        expect(yaml['melos'], {'sdkPath': 'apps/client/.fvm/flutter_sdk'});
+      });
+
+      test('rejects unavailable links before prompting', () async {
+        const source = 'name: root\nmelos: {}\n';
+        pubspec.writeAsStringSync(source);
+        for (final privileged in [false, true]) {
+          final logger =
+              await runUpdate(installSdk: false, privileged: privileged);
+          expect(logger.outputs, isNot(contains(contains('User response'))));
+          expect(pubspec.readAsStringSync(), source);
+        }
+      });
+
+      test('skips the wrong SDK and a missing Dart executable', () async {
+        const source = 'name: root\nmelos: {}\n';
+        pubspec.writeAsStringSync(source);
+        createProjectConfig(ProjectConfig(flutter: '3.10.0'), root);
+        final context = TestFactory.context(generators: {
+          Logger: (ctx) =>
+              TestLogger(ctx)..setConfirmResponse('configure', true),
+        });
+        final project = Project.loadFromDirectory(root);
+        linkSdk(TestFactory.context(), project);
+        await UpdateMelosSettingsWorkflow(context)(project);
+        expect(pubspec.readAsStringSync(), source);
+        linkSdk(context, project);
+        File(p.join(
+                project.localFvmPath, 'flutter_sdk', 'bin', dartExecFileName))
+            .deleteSync();
+        await UpdateMelosSettingsWorkflow(context)(project);
         expect(pubspec.readAsStringSync(), source);
       });
 
@@ -186,6 +307,7 @@ packages:
       final project = customRunner.context.get<ProjectService>().findAncestor(
             directory: testDir,
           );
+      linkSdk(customRunner.context, project);
       final workflow = UpdateMelosSettingsWorkflow(customRunner.context);
 
       // Run workflow
@@ -226,6 +348,7 @@ sdkPath: /any/existing/path
       final project = runner.context.get<ProjectService>().findAncestor(
             directory: testDir,
           );
+      linkSdk(runner.context, project);
       final workflow = UpdateMelosSettingsWorkflow(runner.context);
 
       // Run workflow
@@ -267,6 +390,7 @@ packages:
       final project = customRunner.context.get<ProjectService>().findAncestor(
             directory: subDir,
           );
+      linkSdk(customRunner.context, project);
       final workflow = UpdateMelosSettingsWorkflow(customRunner.context);
 
       // Run workflow
@@ -299,6 +423,7 @@ sdkPath: /usr/local/flutter
         final project = runner.context.get<ProjectService>().findAncestor(
               directory: testDir,
             );
+        linkSdk(runner.context, project);
         final workflow = UpdateMelosSettingsWorkflow(runner.context);
 
         // Run workflow
@@ -345,6 +470,7 @@ packages:
       final project = customRunner.context.get<ProjectService>().findAncestor(
             directory: nestedDir,
           );
+      linkSdk(customRunner.context, project);
       final workflow = UpdateMelosSettingsWorkflow(customRunner.context);
 
       // Run workflow
@@ -374,6 +500,7 @@ packages:
       final project = runner.context.get<ProjectService>().findAncestor(
             directory: testDir,
           );
+      linkSdk(runner.context, project);
       final workflow = UpdateMelosSettingsWorkflow(runner.context);
 
       // Run workflow
@@ -404,6 +531,7 @@ packages:
       final project = runner.context.get<ProjectService>().findAncestor(
             directory: testDir,
           );
+      linkSdk(runner.context, project);
       final workflow = UpdateMelosSettingsWorkflow(runner.context);
 
       // Run workflow - should fail gracefully
@@ -445,6 +573,7 @@ sdkPath: .fvm/versions/3.10.0
         final project = customRunner.context.get<ProjectService>().findAncestor(
               directory: testDir,
             );
+        linkSdk(customRunner.context, project);
         final workflow = UpdateMelosSettingsWorkflow(customRunner.context);
 
         // Run workflow
@@ -478,6 +607,7 @@ packages:
       final project = runner.context.get<ProjectService>().findAncestor(
             directory: testDir,
           );
+      linkSdk(runner.context, project);
       final workflow = UpdateMelosSettingsWorkflow(runner.context);
 
       // Run workflow
@@ -516,6 +646,7 @@ packages:
           final project = customRunner.context
               .get<ProjectService>()
               .findAncestor(directory: testDir);
+          linkSdk(customRunner.context, project);
           final workflow = UpdateMelosSettingsWorkflow(customRunner.context);
 
           // Run workflow
@@ -572,6 +703,7 @@ sdkPath: .fvm/versions/3.10.0
         final project = customRunner.context.get<ProjectService>().findAncestor(
               directory: testDir,
             );
+        linkSdk(customRunner.context, project);
         final workflow = UpdateMelosSettingsWorkflow(customRunner.context);
 
         // Run workflow
@@ -618,6 +750,7 @@ packages:
         final project = customRunner.context.get<ProjectService>().findAncestor(
               directory: testDir,
             );
+        linkSdk(customRunner.context, project);
         final workflow = UpdateMelosSettingsWorkflow(customRunner.context);
         final logger = customRunner.context.get<Logger>();
 

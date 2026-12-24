@@ -4,9 +4,17 @@
 
 FVM CLI version tag pushes publish macOS and Windows downloads and update
 Homebrew and Chocolatey after the core release succeeds. Manual dispatches
-of the release workflow skip those two platform jobs. Regular tests and MCP
-releases use Linux runners. Standalone macOS, Windows, Homebrew and ARM64
-smoke jobs remain paused to limit compute usage.
+of the release workflow skip those two platform jobs. Standalone macOS,
+Windows, Homebrew and ARM64 smoke jobs remain paused.
+
+Regular CLI tests and MCP releases run on Linux. The MCP compatibility
+matrix also exercises Windows on MCP and workflow changes or a manual run.
+To test the full CLI and MCP packages on macOS and Windows, select **native**
+in a manual **Test CLI** run or use
+`gh workflow run test.yml --ref <branch> -f native=true`. This also runs the
+live release feed and schema checks (`dart test -t network`) on a separate
+Linux runner. That job then installs Flutter and runs the SDK tests one file
+at a time because they share a Git mirror.
 
 ## Draft pull requests
 
@@ -87,6 +95,20 @@ longer required.
 **Trigger**: Push, non-draft pull request, workflow_call, manual dispatch  
 **Purpose**: Run all tests and quality checks  
 **Used by**: Other workflows for validation before deployment
+
+The CLI runs the fast suite and a separate Git suite restricted to local
+repositories. Linux also verifies generated files after the tests. To repeat
+these checks locally, start with the committed lockfile and run
+
+```sh
+dart pub get --enforce-lockfile
+dart test -x "sdk || network || git || integration || migration"
+GIT_ALLOW_PROTOCOL=file dart test -t git -x "sdk || network || integration || migration"
+dart test test/ensure_build_test.dart
+```
+
+The last command regenerates the mappers and `lib/src/version.dart`.
+Review and commit any generated changes alongside their source changes.
 
 ### `test-docker.yml`
 

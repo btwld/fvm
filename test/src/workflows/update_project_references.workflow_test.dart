@@ -267,14 +267,11 @@ void main() {
       expect(flavor, equals(cacheVersion.nameWithAlias));
     });
 
+    final skipSymlinks =
+        Platform.isWindows ? 'Windows symlink privileges required' : false;
     test(
       'should create symlinks when privileged access is available',
       () async {
-        // Skip on Windows where symlinks require admin rights
-        if (Platform.isWindows) {
-          return;
-        }
-
         final testDir = tempDirs.create();
         createPubspecYaml(testDir);
         createProjectConfig(ProjectConfig(), testDir);
@@ -304,6 +301,7 @@ void main() {
         expect(flutterSdkLink.existsSync(), isTrue);
         expect(flutterSdkLink.targetSync(), equals(cacheVersion.directory));
       },
+      skip: skipSymlinks,
     );
 
     test(
@@ -351,11 +349,6 @@ void main() {
     );
 
     test('should clean up and recreate existing symlinks', () async {
-      // Skip on Windows where symlinks require admin rights
-      if (Platform.isWindows) {
-        return;
-      }
-
       final testDir = tempDirs.create();
       createPubspecYaml(testDir);
       createProjectConfig(ProjectConfig(), testDir);
@@ -388,7 +381,7 @@ void main() {
       // Verify the symlink now points to the new location
       expect(flutterSdkLink.existsSync(), isTrue);
       expect(flutterSdkLink.targetSync(), equals(cacheVersion.directory));
-    });
+    }, skip: skipSymlinks);
 
     group('switching SDKs', () {
       late UpdateProjectReferencesWorkflow workflow;
@@ -582,11 +575,6 @@ void main() {
     });
 
     test('should handle file system errors gracefully', () async {
-      // Skip on Windows where file permissions are different
-      if (Platform.isWindows) {
-        return;
-      }
-
       final testDir = tempDirs.create();
       createPubspecYaml(testDir);
       createProjectConfig(ProjectConfig(), testDir);
@@ -617,14 +605,9 @@ void main() {
         // Restore permissions for cleanup
         await Process.run('chmod', ['755', fvmDir.path]);
       }
-    });
+    }, skip: Platform.isWindows ? 'POSIX file permissions required' : false);
 
     test('should correctly handle fork version references', () async {
-      // Skip on Windows where symlinks require admin rights
-      if (Platform.isWindows) {
-        return;
-      }
-
       final testDir = tempDirs.create();
       createPubspecYaml(testDir, name: 'test_project');
       createProjectConfig(ProjectConfig(), testDir);
@@ -710,7 +693,7 @@ void main() {
       );
       expect(flutterSdkLink.existsSync(), isTrue);
       expect(flutterSdkLink.targetSync(), equals(cacheVersion.directory));
-    });
+    }, skip: skipSymlinks);
 
     test('should update flavor with fork version', () async {
       final testDir = tempDirs.create();

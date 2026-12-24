@@ -13,6 +13,11 @@ paths:
   - test/commands
   - test/models
   - test/testing_helpers
+  - test/commands_test.dart
+  - test/install_script_validation_test.dart
+  - test/testing_utils_test.dart
+  - test/version_format_test.dart
+  - test/fixtures/releases_schema_compatibility_test.dart
   - test/version_format_workflow_test.dart
   - test/complete_workflow_test.dart
-# Do not include widget tests or sample/example app tests
+# Run ensure_build_test.dart and migration_from_v3_test.dart separately in CI.

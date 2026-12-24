@@ -2,7 +2,8 @@
 import 'dart:io';
 
 import 'package:fvm/src/services/project_service.dart';
-import 'package:fvm/src/utils/context.dart';
+import 'package:path/path.dart' as p;
+import 'package:fvm/src/utils/which.dart';
 import 'package:test/test.dart';
 
 import 'testing_utils.dart';
@@ -10,27 +11,15 @@ import 'testing_utils.dart';
 void main() {
   group('Version Format Workflow Test', () {
     test('Full version format workflow', () async {
-      // Check if Flutter and Dart are available
-      final isFlutterAvailable = await _isCommandAvailable('flutter');
-      final isDartAvailable = await _isCommandAvailable('dart');
-
-      if (!isFlutterAvailable) {
-        print('Skipping test: Flutter is not available in PATH');
-        print(
-          'This test requires Flutter to be installed and available in the system PATH',
-        );
-        return;
+      for (final command in ['flutter', 'dart']) {
+        if (which(command) == null) {
+          if (Platform.environment['FVM_REQUIRE_SDK_TESTS'] == 'true') {
+            fail('$command is required for the SDK workflow');
+          }
+          markTestSkipped('$command is not available in PATH');
+          return;
+        }
       }
-
-      if (!isDartAvailable) {
-        print('Skipping test: Dart is not available in PATH');
-        print(
-          'This test requires Dart to be installed and available in the system PATH',
-        );
-        return;
-      }
-
-      print('Flutter and Dart are available, proceeding with tests...');
 
       print('Setting up test environment...');
 
@@ -69,37 +58,23 @@ void main() {
         reason: 'Failed to run flutter pub get: ${pubGetResult.stderr}',
       );
 
-      // Create a test runner that operates in the test directory
-      // First create a proper test context with TestFactory
-      final baseContext = TestFactory.context();
-
-      // Then create a context with the working directory override
-      final testContext = FvmContext.create(
-        workingDirectoryOverride: appDir.path,
-        isTest: true,
-        configOverrides: baseContext
-            .config, // Use the config from TestFactory which has proper paths
+      // Keep fork changes in the test's private app config.
+      final appTestRunner = TestCommandRunner(
+        TestFactory.context(workingDirectoryOverride: appDir.path),
       );
-      final appTestRunner = TestCommandRunner(testContext);
 
       // Display FVM version
       print('FVM version:');
-      await appTestRunner.runOrThrow(['fvm', '--version']);
+      await _runChecked(appTestRunner, ['fvm', '--version']);
 
-      // List installed versions (may fail but we continue)
-      print('\nCurrently installed FVM versions:');
-      try {
-        await appTestRunner.run(['fvm', 'list']);
-      } catch (e) {
-        print('Warning: Failed to list versions, but continuing tests...');
-      }
+      await _runChecked(appTestRunner, ['fvm', 'list']);
 
       // Test Channel Versions
       print('\n===== Testing Channel Versions =====');
 
       // Ensure stable channel is available
       print('\nEnsuring stable channel is available...');
-      await appTestRunner.runOrThrow(['fvm', 'install', 'stable']);
+      await _runChecked(appTestRunner, ['fvm', 'install', 'stable']);
 
       // Test various channel versions
       await _testVersion(appTestRunner, 'stable', 'Stable Channel');
@@ -107,46 +82,20 @@ void main() {
       await _testVersion(appTestRunner, 'dev', 'Dev Channel');
       await _testVersion(appTestRunner, 'master', 'Master Channel');
 
-      // Test semantic versions if available
-      print('\n===== Testing Semantic Versions =====');
-      try {
-        await _testVersion(appTestRunner, '2.10.0', 'Specific Version');
-        await _testVersion(appTestRunner, 'v2.10.0', 'Version with v prefix');
-      } catch (e) {
-        print(
-          'Warning: Skipping semantic version tests - version may not be available',
-        );
-      }
+      await _testVersion(appTestRunner, '2.10.0', 'Specific Version');
+      await _testVersion(appTestRunner, 'v1.16.3', 'Version with v prefix');
+      await _testVersion(
+        appTestRunner,
+        '2.10.0@beta',
+        'Version with beta channel',
+      );
+      await _testVersion(
+        appTestRunner,
+        'v1.16.3@beta',
+        'Version with v prefix and beta channel',
+      );
 
-      // Test versions with channels
-      print('\n===== Testing Versions with Channels =====');
-      try {
-        await _testVersion(
-          appTestRunner,
-          '2.10.0@beta',
-          'Version with beta channel',
-        );
-        await _testVersion(
-          appTestRunner,
-          'v2.10.0@beta',
-          'Version with v prefix and beta channel',
-        );
-      } catch (e) {
-        print(
-          'Warning: Skipping version with channel tests - version may not be available',
-        );
-      }
-
-      // Test fork functionality
-      print('\n===== Testing Fork Functionality =====');
-      try {
-        await _testForkFunctionality(appTestRunner);
-      } catch (e) {
-        print(
-          'Warning: Skipping fork functionality tests - requires network access',
-        );
-        print('Error: $e');
-      }
+      await _testForkFunctionality(appTestRunner);
 
       // Test error cases - these should fail
       print('\n===== Testing Error Cases =====');
@@ -172,7 +121,7 @@ void main() {
 
       // Reset to stable at the end
       print('\nResetting to stable channel...');
-      await appTestRunner.runOrThrow([
+      await _runChecked(appTestRunner, [
         'fvm',
         'use',
         'stable',
@@ -191,6 +140,10 @@ void main() {
   });
 }
 
+Future<void> _runChecked(TestCommandRunner runner, List<String> args) async {
+  expect(await runner.runOrThrow(args), 0, reason: args.join(' '));
+}
+
 /// Helper function to test a specific version
 Future<void> _testVersion(
   TestCommandRunner runner,
@@ -200,7 +153,8 @@ Future<void> _testVersion(
   print('----- Testing $description: $version -----');
 
   // Use the version with --force flag to bypass constraint checks in tests
-  await runner.runOrThrow(['fvm', 'use', version, '--force', '--skip-setup']);
+  await _runChecked(runner,
+      ['fvm', 'use', version, '--force', '--skip-setup', '--skip-pub-get']);
 
   // Verify the config file exists
   final project = runner.context.get<ProjectService>().findAncestor();
@@ -214,9 +168,22 @@ Future<void> _testVersion(
   print('Config file after update:');
   print(configFile.readAsStringSync());
 
-  // Verify the Flutter version information
-  print('Flutter version:');
-  await runner.runOrThrow(['fvm', 'flutter', '--version']);
+  expect(project.pinnedVersion?.nameWithAlias, version);
+  // Historical engines may have no native artifact for the host. Verify the
+  // actual checkout for tags, including the original prefix and @channel.
+  final pin = project.pinnedVersion!;
+  if (pin.isRelease) {
+    final checkout = p.join(runner.context.versionsCachePath, pin.name);
+    final refs = await Process.run(
+        'git', ['rev-parse', 'HEAD', '${pin.version}^{commit}'],
+        workingDirectory: checkout);
+    expect(refs.exitCode, 0, reason: refs.stderr.toString());
+    final commits = refs.stdout.toString().trim().split(RegExp(r'\s+'));
+    expect(commits, hasLength(2));
+    expect(commits.first, commits.last);
+  } else {
+    await _runChecked(runner, ['fvm', 'flutter', '--version']);
+  }
 
   print('------------------------------');
 }
@@ -230,13 +197,8 @@ Future<void> _testErrorCase(
   print('----- Testing Error Case: $description -----');
   print('Command: fvm use $version');
 
-  // This should fail
-  try {
-    await runner.run(['fvm', 'use', version, '--skip-setup']);
-    print('Warning: Command should have failed but succeeded');
-  } catch (e) {
-    print('Test passed: Command failed as expected');
-  }
+  final code = await runner.run(['fvm', 'use', version, '--skip-setup']);
+  expect(code, isNot(0), reason: 'Expected fvm use $version to fail');
 
   print('------------------------------');
 }
@@ -248,12 +210,12 @@ Future<void> _testAliases(TestCommandRunner runner) async {
   try {
     // Test install alias 'i'
     print('Testing fvm i (install alias)...');
-    await runner.runOrThrow(['fvm', 'i', 'stable']);
+    await _runChecked(runner, ['fvm', 'i', 'stable']);
     print('Install alias: SUCCESS');
 
     // Test list alias 'ls'
     print('Testing fvm ls (list alias)...');
-    await runner.runOrThrow(['fvm', 'ls']);
+    await _runChecked(runner, ['fvm', 'ls']);
     print('List alias: SUCCESS');
   } catch (e) {
     print('Alias test error: $e');
@@ -270,17 +232,17 @@ Future<void> _testInstallFlags(TestCommandRunner runner) async {
   try {
     // Test install with --setup flag
     print('Testing fvm install with --setup flag...');
-    await runner.runOrThrow(['fvm', 'install', 'stable', '--setup']);
+    await _runChecked(runner, ['fvm', 'install', 'stable', '--setup']);
     print('Install with --setup: SUCCESS');
 
     // Test install with --skip-pub-get flag
     print('Testing fvm install with --skip-pub-get flag...');
-    await runner.runOrThrow(['fvm', 'install', 'beta', '--skip-pub-get']);
+    await _runChecked(runner, ['fvm', 'install', 'beta', '--skip-pub-get']);
     print('Install with --skip-pub-get: SUCCESS');
 
     // Test install with both flags
     print('Testing fvm install with both flags...');
-    await runner.runOrThrow([
+    await _runChecked(runner, [
       'fvm',
       'install',
       'dev',
@@ -300,59 +262,47 @@ Future<void> _testInstallFlags(TestCommandRunner runner) async {
 Future<void> _testForkFunctionality(TestCommandRunner runner) async {
   print('----- Testing Fork Functionality -----');
 
-  const testForkName = 'leo';
-  const testForkUrl = 'https://github.com/leoafarias/flutter.git';
-
+  const testForkName = 'localfork';
+  final stable = p.join(runner.context.versionsCachePath, 'stable');
+  final fork = Directory(p.join(createTempDir().path, 'flutter.git'));
+  final clone = await Process.run('git', [
+    'clone',
+    '--bare',
+    '--no-local',
+    '--depth=1',
+    stable,
+    fork.path,
+  ]);
+  expect(clone.exitCode, 0, reason: clone.stderr.toString());
+  final branch = await Process.run('git', ['branch', 'test-channel'],
+      workingDirectory: fork.path);
+  expect(branch.exitCode, 0, reason: branch.stderr.toString());
+  final url = Uri.file(fork.path).toString();
+  await _runChecked(runner, ['fvm', 'fork', 'add', testForkName, url]);
+  // The next CLI invocation reads the fork written by the previous one.
+  final forkRunner = TestCommandRunner(TestFactory.context(
+    appConfigPath: runner.context.appConfigPath,
+    workingDirectoryOverride: runner.context.workingDirectory,
+  ));
   try {
-    // Test adding a real fork
-    print('Testing fork add...');
-    await runner.runOrThrow(['fvm', 'fork', 'add', testForkName, testForkUrl]);
-    print('Fork add: SUCCESS');
-
-    // Test listing forks
-    print('Testing fork list...');
-    await runner.runOrThrow(['fvm', 'fork', 'list']);
-    print('Fork list: SUCCESS');
-
-    // Test installing from fork with custom branch
-    print('Testing fork install with custom branch...');
-    await runner.runOrThrow(['fvm', 'install', '$testForkName/leo-test-21']);
-    print('Fork install with custom branch: SUCCESS');
-
-    // Test using fork version
-    print('Testing fork use...');
-    await runner.runOrThrow([
+    await _runChecked(forkRunner, ['fvm', 'fork', 'list']);
+    await _runChecked(forkRunner, [
+      'fvm',
+      'install',
+      '$testForkName/test-channel',
+      '--no-setup',
+    ]);
+    await _runChecked(forkRunner, [
       'fvm',
       'use',
-      '$testForkName/leo-test-21',
+      '$testForkName/test-channel',
       '--force',
       '--skip-setup',
+      '--skip-pub-get',
     ]);
-    print('Fork use: SUCCESS');
-
-    // Clean up - remove fork
-    await runner.runOrThrow(['fvm', 'fork', 'remove', testForkName]);
-    print('Fork remove: SUCCESS');
-  } catch (e) {
-    print('Fork functionality test error: $e');
-    // Clean up on error
-    try {
-      await runner.run(['fvm', 'fork', 'remove', testForkName]);
-    } catch (_) {
-      // Ignore cleanup errors
-    }
-    rethrow;
-  }
-
-  print('------------------------------');
-}
-
-/// Helper function to check if a command is available in the system
-Future<bool> _isCommandAvailable(String command) async {
-  try {
-    final result = await Process.run('which', [command], runInShell: true);
-    return result.exitCode == 0;
-  } catch (e) {
-    return false;
+    final project = forkRunner.context.get<ProjectService>().findAncestor();
+    expect(project.pinnedVersion?.nameWithAlias, '$testForkName/test-channel');
+  } finally {
+    await _runChecked(runner, ['fvm', 'fork', 'remove', testForkName]);
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fvm/src/services/flutter_service.dart';
 import 'package:fvm/src/utils/constants.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -9,6 +10,17 @@ import 'testing_helpers/prepare_test_environment.dart';
 import 'testing_utils.dart';
 
 void main() {
+  test('runOrThrow preserves a nonzero exit from the configured SDK', () async {
+    final runner = TestFactory.fastCommandRunner();
+    await runner.runOrThrow(['fvm', 'use', 'stable', '--force']);
+    final flutter = runner.context.get<FlutterService>() as FakeFlutterService;
+    flutter.runResults['flutter doctor stable'] = ProcessResult(1, 42, '', '');
+
+    final code = await runner.runOrThrow(['fvm', 'exec', 'flutter', 'doctor']);
+
+    expect(code, 42);
+  });
+
   group('shared FVM test cache layout', () {
     test('older test workspace helpers use the shared cache root', () {
       expect(

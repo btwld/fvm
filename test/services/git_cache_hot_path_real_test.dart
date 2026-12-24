@@ -53,6 +53,21 @@ void main() {
       expect(result.exitCode, 0);
       expect(await isBareGitRepository(context.gitCachePath), isFalse);
 
+      final disabled = FvmContext.create(
+        isTest: true,
+        workingDirectoryOverride: projectDir.path,
+        configOverrides: context.config.copyWith(useGitCache: false),
+      );
+      await EnsureCacheWorkflow(disabled).call(version);
+      final installed = await EnsureCacheWorkflow(disabled).call(
+        FlutterVersion.parse('master'),
+        shouldInstall: true,
+      );
+      expect(
+          Directory(p.join(installed.directory, '.git')).existsSync(), isTrue);
+      expect(File('${context.gitCachePath}.lock').existsSync(), isFalse);
+      expect(await isBareGitRepository(context.gitCachePath), isFalse);
+
       await EnsureCacheWorkflow(context).call(version);
 
       expect(await isBareGitRepository(context.gitCachePath), isTrue);

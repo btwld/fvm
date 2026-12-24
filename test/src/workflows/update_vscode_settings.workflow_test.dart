@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fvm/src/models/config_model.dart';
@@ -6,6 +7,7 @@ import 'package:fvm/src/services/logger_service.dart';
 import 'package:fvm/src/services/project_service.dart';
 import 'package:fvm/src/utils/convert_posix_path.dart';
 import 'package:fvm/src/workflows/update_vscode_settings.workflow.dart';
+import 'package:jsonc/jsonc.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -23,6 +25,187 @@ void main() {
 
     tearDown(() {
       tempDirs.cleanUp();
+    });
+
+    group('preserving VS Code settings', () {
+      late Directory root;
+      late File settings;
+      late File workspace;
+
+      setUp(() {
+        root = tempDirs.create();
+        createPubspecYaml(root);
+        settings = File(p.join(root.path, '.vscode', 'settings.json'));
+        workspace = File(p.join(root.path, 'project.code-workspace'));
+      });
+
+      Future<void> update({bool enabled = true}) async {
+        createProjectConfig(
+          ProjectConfig(flutter: '3.10.0', updateVscodeSettings: enabled),
+          root,
+        );
+        final context = TestFactory.context(privilegedAccess: true);
+        final project = context.get<ProjectService>().findAncestor(
+              directory: root,
+            );
+        await UpdateVsCodeSettingsWorkflow(context)(project);
+      }
+
+      test('changes only the path in JSONC, preserving tabs and CRLF',
+          () async {
+        const source = '{\r\n'
+            '\t// "dart.flutterSdkPath": "ignore",\r\n'
+            '\t"nested": [{"dart.flutterSdkPath": "keep"}],\r\n'
+            '\t"url": "https://example.org/a\\"//b",\r\n'
+            '\t"dart.flutterSdkPath" : /* path */ "old", // trailing\r\n'
+            '}\r\n';
+        settings.createSync(recursive: true);
+        settings.writeAsStringSync(source);
+        await update();
+        expect(
+          settings.readAsStringSync(),
+          source.replaceFirst('"old"', '".fvm/versions/3.10.0"'),
+        );
+      });
+
+      test('limits workspace edits to the settings object', () async {
+        const source = '''
+{
+  "folders": [{"path": ".", "settings": {"dart.flutterSdkPath": "keep"}}],
+  "settings": {
+    "editor.fontSize": 12, /* keep */
+    "dart.flutterSdkPath": "old"
+  },
+  "extensions": {"recommendations": ["x.y"]},
+}
+''';
+        workspace.writeAsStringSync(source);
+        await update();
+        expect(
+          workspace.readAsStringSync(),
+          source.replaceFirst('"old"', '".fvm/versions/3.10.0"'),
+        );
+      });
+
+      test('skips multiple workspaces without a unique project match',
+          () async {
+        final other = File(p.join(root.path, 'team.code-workspace'));
+        workspace.writeAsStringSync('{}');
+        other.writeAsStringSync('{}');
+
+        await update();
+
+        expect(workspace.readAsStringSync(), '{}');
+        expect(other.readAsStringSync(), '{}');
+      });
+
+      test('prefers the exact project name over a similar workspace', () async {
+        final name = p.basename(root.path);
+        final exact = File(p.join(root.path, '$name.code-workspace'));
+        final similar = File(p.join(root.path, '$name-dev.code-workspace'));
+        similar.writeAsStringSync('{}');
+        exact.writeAsStringSync('{}');
+
+        await update();
+
+        expect(similar.readAsStringSync(), '{}');
+        expect(jsonc.decode(exact.readAsStringSync()), {
+          'settings': {'dart.flutterSdkPath': '.fvm/versions/3.10.0'},
+        });
+      });
+
+      test('preserves a BOM and escaped keys when updating null', () async {
+        const source = '\uFEFF' r'{"dart\u002eflutterSdkPath":null}';
+        settings.createSync(recursive: true);
+        settings.writeAsStringSync(source);
+        await update();
+        expect(
+          settings.readAsBytesSync(),
+          utf8.encode(source.replaceFirst('null', '".fvm/versions/3.10.0"')),
+        );
+      });
+
+      test('inserts into an empty commented settings object', () async {
+        const source = '{\n\t"settings": {\n\t\t// keep\n\t}\n}\n';
+        workspace.writeAsStringSync(source);
+        await update();
+        expect(
+          workspace.readAsStringSync(),
+          source.replaceFirst(
+            '// keep',
+            '"dart.flutterSdkPath": ".fvm/versions/3.10.0"\n\t\t// keep',
+          ),
+        );
+      });
+
+      test('adds missing settings without rewriting other fields', () async {
+        const folderField = '\t"editor.tabSize": 4, // keep\r\n';
+        const folders = '"folders":[{"path":".."}] /* keep */';
+        settings.createSync(recursive: true);
+        settings.writeAsStringSync('{\r\n$folderField}\r\n');
+        workspace.writeAsStringSync('{$folders}');
+        await update();
+        final folderText = settings.readAsStringSync();
+        final workspaceText = workspace.readAsStringSync();
+        expect(folderText, contains(folderField));
+        expect(folderText, contains('\r\n\t"dart.flutterSdkPath": '));
+        expect(workspaceText, contains(folders));
+        expect(
+          jsonc.decode(workspaceText)['settings'],
+          {'dart.flutterSdkPath': '.fvm/versions/3.10.0'},
+        );
+        expect(jsonc.decode(folderText)['dart.flutterSdkPath'],
+            '.fvm/versions/3.10.0');
+      });
+
+      test('skips unchanged settings and explicit opt-outs', () async {
+        settings.createSync(recursive: true);
+        settings.writeAsStringSync(
+          '{"dart.flutterSdkPath":".fvm/versions/3.10.0"}',
+        );
+        settings.setLastModifiedSync(DateTime(2001));
+        final before = settings.lastModifiedSync();
+        await update();
+        expect(settings.lastModifiedSync(), before);
+
+        workspace.writeAsStringSync('{"settings":{}}');
+        await update(enabled: false);
+        expect(workspace.readAsStringSync(), '{"settings":{}}');
+      });
+
+      test('leaves invalid and ambiguous settings untouched', () async {
+        settings.createSync(recursive: true);
+        for (final input in [
+          '{"bad":}',
+          '{}/',
+          '{} /* incomplete',
+          '{"dart.flutterSdkPath":"a","dart.flutterSdkPath":"b"}',
+          '{"dart.flutterSdkPath":[1,2]}',
+        ]) {
+          settings.writeAsStringSync(input);
+          await update();
+          expect(settings.readAsStringSync(), input);
+        }
+        const input = '{"settings":false}';
+        workspace.writeAsStringSync(input);
+        await update();
+        expect(workspace.readAsStringSync(), input);
+      });
+
+      test('skips linked settings, workspaces and directories', () async {
+        final dir = tempDirs.create();
+        final target = File(p.join(dir.path, 'settings.json'))
+          ..writeAsStringSync('{}');
+        settings.parent.createSync();
+        Link(settings.path).createSync(target.path);
+        Link(workspace.path).createSync(target.path);
+        await update();
+        expect(target.readAsStringSync(), '{}');
+        settings.parent.deleteSync(recursive: true);
+        Link(settings.parent.path).createSync(dir.path);
+        await update();
+        expect(target.readAsStringSync(), '{}');
+      }, skip: Platform.isWindows);
     });
 
     test(

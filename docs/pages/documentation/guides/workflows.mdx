@@ -39,6 +39,21 @@ fvm use 3.16.0
 fvm use 3.16.0 --force
 ```
 
+### After checking out a different branch
+
+Git can restore a different `.fvmrc` while the ignored `.fvm/flutter_sdk` link
+still points to the previous SDK. Run `fvm use` in the project to apply the
+checked-out pin. FVM may install a missing SDK. Reload the editor if it still
+uses the old path.
+
+### If a switch fails
+
+FVM tries to restore the previous pin, version files and links after a failed
+write. Check the reported paths and save any local edits before retrying.
+If FVM says the project SDK references were saved, the switch already took
+effect. Correct the later failure, such as a dependency or editor settings
+error, then run `fvm use` again.
+
 ## Working with multiple flavors
 
 Manage different SDK versions for development, staging, and production.

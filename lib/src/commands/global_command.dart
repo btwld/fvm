@@ -39,6 +39,7 @@ class GlobalCommand extends BaseFvmCommand {
 
   @override
   Future<int> run() async {
+    validateVersionArguments();
     final unlinkArg = boolArg('unlink');
     final forceArg = boolArg('force');
 

@@ -1,9 +1,23 @@
 import 'package:args/command_runner.dart';
 import 'package:fvm/fvm.dart';
+import 'package:fvm/src/services/logger_service.dart';
 import 'package:io/io.dart';
 import 'package:test/test.dart';
 
+import '../src/workflows/test_logger.dart';
 import '../testing_utils.dart';
+
+class _CountingCacheService extends CacheService {
+  _CountingCacheService(super.context);
+
+  int listings = 0;
+
+  @override
+  Future<List<CacheFlutterVersion>> getAllVersions() {
+    listings++;
+    return super.getAllVersions();
+  }
+}
 
 // Assuming this is defined in your testing_utils.dart
 const _versionList = ['stable', 'beta', 'dev', '2.0.0'];
@@ -16,6 +30,45 @@ void main() {
   });
 
   group('Use workflow:', () {
+    for (final (:pin, :argument, :selected, :listings) in [
+      (pin: 'beta', argument: null, selected: 'beta', listings: 0),
+      (pin: 'beta', argument: 'stable', selected: 'stable', listings: 0),
+      (pin: null, argument: null, selected: 'stable', listings: 1),
+    ]) {
+      test('lists SDKs only for the chooser (pin: $pin, argument: $argument)',
+          () async {
+        final directory = pin == null
+            ? createTempDir()
+            : createConfiguredProject(name: 'pinned', flutter: pin);
+        final context = TestFactory.fastContext(
+          workingDirectoryOverride: directory.path,
+          generators: {
+            CacheService: _CountingCacheService.new,
+            Logger: (context) =>
+                TestLogger(context)..setSelectResponse('Select a version', 0),
+          },
+        );
+        FakeFlutterSdkFixture.install(
+          context,
+          FlutterVersion.parse('stable'),
+          state: FakeFlutterSdkState.installedSetup,
+        );
+
+        final code = await TestCommandRunner(context).run([
+          'fvm',
+          'use',
+          if (argument != null) argument,
+          '--force',
+        ]);
+
+        expect(code, ExitCode.success.code);
+        final cache = context.get<CacheService>() as _CountingCacheService;
+        expect(cache.listings, listings);
+        final project = context.get<ProjectService>().findAncestor();
+        expect(project.pinnedVersion?.name, selected);
+      });
+    }
+
     for (var version in _versionList) {
       test('Use $version', () async {
         final exitCode = await runner.run([

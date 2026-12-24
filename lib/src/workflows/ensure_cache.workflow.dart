@@ -161,11 +161,11 @@ class EnsureCacheWorkflow extends Workflow {
     var useGitCacheForInstall = useGitCache;
     final shouldPrepareGitCache =
         !version.isCustom && (maintainGitCacheOnHit || cacheVersion == null);
-    if (shouldPrepareGitCache && !version.fromFork) {
+    if (useGitCache && shouldPrepareGitCache && !version.fromFork) {
       try {
         await gitService.ensureBareCacheIfPresent();
         cacheVersion = cacheService.getVersion(version);
-        if (useGitCache && cacheVersion == null) {
+        if (cacheVersion == null) {
           await gitService.updateLocalMirror();
           cacheVersion = cacheService.getVersion(version);
         }

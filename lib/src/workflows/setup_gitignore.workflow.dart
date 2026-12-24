@@ -44,6 +44,12 @@ class SetupGitIgnoreWorkflow extends Workflow {
 
     final ignoreFile = project.gitIgnoreFile;
 
+    if (FileSystemEntity.isLinkSync(ignoreFile.path)) {
+      logger.warn('Skipping linked .gitignore at ${ignoreFile.path}.');
+
+      return false;
+    }
+
     // Create the .gitignore file if it doesn't exist
     if (!ignoreFile.existsSync()) {
       try {

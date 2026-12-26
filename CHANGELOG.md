@@ -1,3 +1,13 @@
+## 4.4.1
+
+* Protect Git cache checkouts with local work or linked worktrees during migration. Keep unrecognized directories intact and respect disabled caching and custom SDKs (#1107).
+* Check SDK link destinations before changing the project pin. If a write fails, try to restore the previous pin, metadata and links while preserving newer edits (#1108).
+* Skip linked `.gitignore` files, including links with missing targets, when setting up a project (#1123).
+* Preserve comments, formatting and unrelated settings when updating the Flutter SDK path in VS Code. Skip malformed or linked settings. If several workspace files exist, update only a unique project-name match (#1119).
+* `fvm install`, `fvm use` and `fvm global` now reject extra version arguments with exit code 64 before changing SDKs (#1115).
+* Read the newly installed SDK metadata before resolving project dependencies on first setup. Keep offline-first resolution and the setup and Pub skip flags (#1117).
+* Skip the installed SDK list when `fvm use` already has a project pin (#1116).
+
 ## 4.4.0
 
 * **Script compatibility** — `fvm api context` now returns only public settings and paths. It omits `environment`, `config`, `debugLabel`, `generators` and custom Flutter URLs. Read effective settings directly from `context` and read environment variables from the calling process. The separate `fvm api project` command may still return private URLs (#1105).
